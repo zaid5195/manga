@@ -1,0 +1,451 @@
+'use strict';
+/* محرك المحاكاة: لا يعرف شيئاً عن الواجهة. الدور = شهر، ولكل شهر أيام حرة. */
+const G = (() => {
+  let S = null;
+  const R = () => Math.random();
+  const rnd = (a, b) => a + (b - a) * R();
+  const ri = (a, b) => Math.floor(rnd(a, b + 1));
+  const pick = a => a[Math.floor(R() * a.length)];
+  const chance = p => R() < p;
+  const cl = (v, a = 0, b = 100) => Math.max(a, Math.min(b, v));
+  const sum = (a, f) => a.reduce((x, y) => x + f(y), 0);
+  const m = x => Math.round(x * S.w.cpi);
+  const nice = x => { x = Math.round(x); const p = x < 1000 ? 10 : x < 1e5 ? 100 : 1000; return Math.round(x / p) * p; };
+  const fmt = x => Math.round(x).toLocaleString('en-US');
+  const short = x => { const a = Math.abs(x); return a >= 1e9 ? (x / 1e9).toFixed(2) + ' مليار' : a >= 1e6 ? (x / 1e6).toFixed(2) + ' مليون' : fmt(x); };
+  const cur = x => short(x) + ' ' + S.w.cur;
+  const isPres = () => !!(S.p.pol && S.p.pol.office === 'pres');
+  const jailed = () => S.p.jail > 0;
+  const stat = k => k in S.p.sk ? S.p.sk[k] : (S.p[k] || 0);
+  const age = () => Math.floor(S.p.age / 12);
+  const nation = id => S.w.nations.find(n => n.id === id);
+  const person = id => S.p.people.find(x => x.id === id);
+  const spouse = () => S.p.people.find(x => x.kind === 'spouse' && x.alive);
+
+  /* ---------- آثار ---------- */
+  function fx(o) {
+    const p = S.p;
+    for (const k in o) {
+      const v = o[k];
+      if (k === 'cash') p.cash += Math.round(v);
+      else if (k in p.sk) p.sk[k] = cl(p.sk[k] + v);
+      else p[k] = cl(p[k] + v);
+    }
+  }
+  function gov(o) {
+    const w = S.w;
+    for (const k in o) {
+      const v = o[k];
+      if (k === 'ap') w.approval = cl(w.approval + (v > 0 && w.approval > 58 ? v * (100 - w.approval) / 46 : v));
+      else if (k === 'tr') w.treasury += v;
+      else if (k === 'growth') w.shock += v;
+      else if (k === 'infl') w.inflShock += v;
+      else if (k === 'inflNow') w.infl += v;
+      else if (k === 'relAll') w.nations.forEach(n => n.rel = cl(n.rel + v));
+      else if (k === 'rel') { const n = nation(v[0]); if (n) n.rel = cl(n.rel + v[1]); }
+      else if (k in w.idx) w.idx[k] = cl(w.idx[k] + v);
+    }
+  }
+  function log(x, tone = '') { S.log.unshift({ t: S.t, x, tone }); if (S.log.length > 90) S.log.length = 90; }
+  function news(x) { S.news.unshift({ t: S.t, x }); if (S.news.length > 40) S.news.length = 40; }
+  function meet(kind, rel, o = {}) {
+    const sex = o.sex || pick(['m', 'f']);
+    /* اللقب يأتي من الأب: الأبناء والإخوة والوالد يحملون لقب العائلة */
+    const dad = kind === 'kid' && S.p.sex === 'f' && S.p.people.find(x => (x.kind === 'spouse' || x.kind === 'partner') && x.alive); const fam = dad ? dad.name.split(' ').slice(1).join(' ') || dad.name : kind === 'kid' || kind === 'sibling' || (kind === 'parent' && sex === 'm') ? S.p.fam : pick(D.names.l);
+    const n = { id: ++S.uid, kind, sex, name: o.name || pick(D.names[sex]) + (o.fam ? '' : ' ' + fam), fam, rel, age: o.age || S.p.age + ri(-60, 60), alive: true };
+    S.p.people.push(n); return n;
+  }
+
+  /* ---------- بداية جديدة ---------- */
+  function world(o) {
+    const nations = D.nations.map(n => ({ ...n, trade: false, ally: false, sanc: false }));
+    const px = {}; for (const k in D.assets) px[k] = { p: D.assets[k].p, h: [] };
+    const w = {
+      home: o.country || 'جمهورية النخيل', cur: o.cur || 'دينار', y: 2027, mo: 0,
+      growth: rnd(1.8, 3.4), infl: rnd(2.2, 4), rate: 5, unemp: rnd(7, 10), cpi: 1, house: 1, shock: 0, inflShock: 0,
+      gdp: 120, treasury: 14, debt: 45, approval: ri(42, 56), oil: 80,
+      tax: { income: 15, corp: 20, vat: 10 }, budget: { health: .35, edu: .35, sec: .3, mil: .35, infra: .3, welfare: .35 },
+      idx: { health: 55, edu: 52, sec: 54, mil: 50, infra: 50, corr: 45, free: 55, loyal: 65 },
+      laws: {}, nations, px, pres: pick(D.names.m) + ' ' + pick(D.names.l), nextEl: ri(14, 40), war: null, h: { growth: [], infl: [], ap: [] }, last: { rev: 0, exp: 0 }
+    };
+    for (let i = 0; i < 24; i++) { stepAssets(w); w.h.growth.push(+(w.growth + rnd(-.8, .8)).toFixed(2)); w.h.infl.push(+(w.infl + rnd(-.6, .6)).toFixed(2)); w.h.ap.push(Math.round(cl(w.approval + rnd(-6, 6)))); }
+    return w;
+  }
+  function start(o) {
+    const role = D.roles[o.role]; const sex = o.sex || 'm';
+    S = { v: 1, t: 0, uid: 0, gen: 1, role: o.role, start: o.role, days: 0, max: 0, log: [], news: [], queue: [], op: null, last: null, ledger: [], hist: [], over: null, ach: {}, seen: {} };
+    S.w = world(o);
+    const nm = (o.name || '').trim().replace(/\s+/g, ' '), ln = nm.split(' ').slice(1).join(' ') || pick(D.names.l);
+    S.p = {
+      name: nm || pick(D.names[sex]) + ' ' + ln, fam: ln, sex, age: role.age * 12 + ri(0, 11), alive: true,
+      health: ri(74, 92), happy: ri(52, 68), stress: ri(15, 30), smart: ri(38, 60), charm: ri(35, 60), fit: ri(40, 62), rep: 45, heat: 0, fame: 0, karma: 60,
+      sk: { biz: ri(5, 18), tech: ri(8, 22), stealth: ri(5, 15), combat: ri(8, 20), pol: ri(3, 12), lang: ri(8, 20) },
+      cash: 2500, save: 0, debt: 0, edu: { lv: 0, mj: null, now: null }, job: null, home: { t: 0, own: null }, props: [], cars: [], life: 1,
+      hold: {}, cos: [], crew: 0, turf: 0, ag: null, pol: null, fol: 0, jail: 0, record: [], people: [], flags: {}, cnt: {}, done: {}, look: Math.floor(R() * 1000)
+    };
+    const p = S.p;
+    meet('parent', ri(60, 85), { sex: 'f', age: p.age + ri(22, 32) * 12 }); meet('parent', ri(50, 80), { sex: 'm', age: p.age + ri(25, 38) * 12, fam: 0 });
+    if (chance(.75)) meet('sibling', ri(45, 80), { age: Math.max(60, p.age + ri(-90, 90)) });
+    meet('friend', ri(50, 72));
+    const setup = {
+      citizen() { p.edu.lv = 1; p.cash = 2600; p.job = { c: 'office', lv: 0, perf: 52, mo: 0 }; },
+      business() { p.edu.lv = 2; p.edu.mj = 'biz'; p.cash = 95000; p.debt = 60000; p.sk.biz = 48; p.charm = Math.max(p.charm, 55); p.home.t = 2; p.cars = [2]; p.rep = 52; p.life = 1; p.cos.push(newCo('ecom', 'النخلة للتجارة')); p.cos[0].n = 4; p.cos[0].q = 64; p.cos[0].b = 52; },
+      thief() { p.cash = 850; p.sk.stealth = 46; p.sk.combat = 32; p.fit = 66; p.heat = 12; p.rep = 25; p.karma = 32; p.crew = 1; const f = meet('friend', 62); f.name += ' (شريك)'; },
+      spy() { p.edu.lv = 2; p.edu.mj = 'pol'; p.cash = 14000; p.sk.stealth = 48; p.sk.lang = 52; p.sk.combat = 45; p.sk.tech = 38; p.smart = Math.max(p.smart, 64); p.charm = Math.max(p.charm, 56); p.home.t = 1; p.ag = { rank: 1, cover: 82, trust: 20, done: 0, dbl: null, leak: 0 }; p.job = { c: 'media', lv: 0, perf: 55, mo: 4, cover: true }; },
+      president() { p.edu.lv = 3; p.edu.mj = 'pol'; p.cash = 320000; p.sk.pol = 66; p.charm = Math.max(p.charm, 66); p.smart = Math.max(p.smart, 62); p.rep = 62; p.fame = 88; p.home.t = 4; p.cars = [2]; p.life = 2; p.pol = { party: ri(0, 3), sup: 55, funds: 200000, office: 'pres', left: 48, terms: 1, run: null }; S.w.approval = 54; S.w.nextEl = 48; const s = meet('spouse', 72, { sex: sex === 'm' ? 'f' : 'm', age: p.age - 30 }); s.mo = 200; meet('kid', 70, { age: 14 * 12 }); },
+      police() { p.edu.lv = 1; p.cash = 6000; p.sk.combat = 44; p.sk.stealth = 30; p.fit = 68; p.smart = Math.max(p.smart, 56); p.rep = 58; p.home.t = 1; p.job = { c: 'police', lv: 1, perf: 55, mo: 0 }; },
+      creator() { p.cash = 1800; p.charm = Math.max(p.charm, 64); p.sk.tech = 34; p.fol = 640; p.job = { c: 'creator', lv: 0, perf: 50, mo: 0 }; },
+      random() {
+        const luck = R(); p.cash = nice(luck < .55 ? rnd(100, 1500) : luck < .9 ? rnd(3000, 15000) : rnd(80000, 600000)); p.smart = ri(20, 90); p.charm = ri(20, 90); p.fit = ri(25, 85); p.karma = ri(30, 85);
+        log(luck < .55 ? 'عائلة متواضعة، والطريق طويل.' : luck < .9 ? 'عائلة مستورة، وبداية معقولة.' : 'ملعقة ذهب، وتوقعات ثقيلة.');
+      }
+    };
+    setup[o.role]();
+    S.hist.push(worth());
+    log(role.d);
+    news('استطلاع: ' + Math.round(S.w.approval) + '% راضون عن أداء ' + (isPres() ? 'الرئاسة الجديدة' : 'الرئيس ' + S.w.pres));
+    newMonth();
+    return S;
+  }
+  function newCo(t, name) { return { id: ++S.uid, t, name, n: 1, q: 50, b: 28, price: 1, wage: 1, mgr: false, own: 1, pr: 0, h: [], mo: 0, evade: false }; }
+
+  /* ---------- الثروة ---------- */
+  const propVal = x => Math.round(D.homes[x.t].price * S.w.house);
+  const coVal = c => { const b = D.biz[c.t]; const avg = c.h.length ? sum(c.h.slice(-6), x => x) / Math.min(6, c.h.length) : 0; return Math.max(b.setup * c.n * .45 * S.w.cpi, avg * 28 + b.setup * c.n * .2 * S.w.cpi); };
+  const holdVal = () => sum(Object.keys(S.p.hold), k => S.p.hold[k].q * S.w.px[k].p);
+  function worth() { const p = S.p; return Math.round(p.cash + p.save - p.debt + holdVal() + sum(p.props, propVal) + sum(p.cars, i => D.cars[i].price * .6) + sum(p.cos, c => coVal(c) * c.own)); }
+
+  /* ---------- الوقت ---------- */
+  function commits() {
+    const p = S.p, a = [];
+    if (p.jail > 0) return [['روتين السجن', 18]];
+    if (p.job) a.push([jobTitle(), p.job.c === 'creator' ? 9 : p.job.cover ? 9 : p.job.lv > 2 ? 16 : 15]);
+    if (p.ag) a.push(['واجبات الجهاز', p.ag.rank > 3 ? 8 : 5]);
+    if (p.edu.now) a.push(['الدراسة', 8]);
+    if (p.pol && p.pol.office) a.push([offTitle(p.pol.office), D.offices[p.pol.office].days]);
+    const own = p.cos.filter(c => !c.mgr).length; if (own) a.push(['إدارة ' + (own > 1 ? own + ' شركات' : 'الشركة'), Math.min(16, own * 5)]);
+    const babies = p.people.filter(x => x.kind === 'kid' && x.alive && x.age < 72).length; if (babies) a.push(['رعاية الأطفال', Math.min(6, babies * 2)]);
+    return a;
+  }
+  function newMonth() {
+    const c = sum(commits(), x => x[1]); const car = S.p.cars.length ? Math.max(...S.p.cars.map(i => D.cars[i].days)) : 0;
+    S.max = cl(30 - c + (jailed() ? 0 : car), 5, 30); S.days = S.max; S.load = c;
+  }
+  const jobTitle = () => { const j = S.p.job; return j ? D.careers[j.c].lv[j.lv][0] : 'بلا عمل'; };
+  const offTitle = o => D.offices[o][S.p.sex === 'f' ? 'f' : 'n'];
+  function title() {
+    const p = S.p; if (!p.alive) return 'رحلة انتهت';
+    if (p.jail > 0) return 'خلف القضبان';
+    if (p.pol && p.pol.office) return offTitle(p.pol.office);
+    if (p.ag) return S.role === 'spy' || !p.job ? D.ranks[p.ag.rank][0] + (p.job ? ' · ' + jobTitle() : '') : jobTitle();
+    const inc = sum(p.cos, c => c.pr || 0);
+    if (p.cos.length && (!p.job || inc > salary())) return worth() > 1e9 ? 'قطب أعمال' : p.cos.length > 1 ? 'صاحب شركات' : 'صاحب مشروع';
+    if (p.job) return jobTitle();
+    if (p.turf >= 3) return 'زعيم الحي القديم';
+    if ((p.cnt.crime || 0) > 2 || S.role === 'thief') return p.sex === 'f' ? 'سارقة' : 'سارق';
+    if (p.edu.now) return 'طالب علم';
+    return p.age >= 65 * 12 ? 'تقاعد' : 'بلا عمل';
+  }
+  function salary() {
+    const j = S.p.job; if (!j) return 0;
+    if (j.c === 'creator') return Math.round((S.p.fol * .011 + Math.pow(S.p.fol, .62) * .8) * S.w.cpi);
+    return Math.round(D.careers[j.c].lv[j.lv][1] * S.w.cpi * (1 + Math.min(.6, j.raise || 0)));
+  }
+  const limit = () => { const p = S.p; const inc = salary() + (p.pol && p.pol.office ? D.offices[p.pol.office].pay : 0) + (p.ag ? D.ranks[p.ag.rank][1] : 0) + sum(p.cos, c => Math.max(0, c.pr)) * .7; return Math.max(0, Math.round((inc * 16 + (sum(p.props, propVal) + sum(p.cos, coVal)) * .45) * (p.flags.bank ? .3 : 1) * (p.record.length ? .7 : 1) - p.debt)); };
+
+  /* ---------- الأسواق ---------- */
+  function stepAssets(w) {
+    for (const k in D.assets) {
+      const a = D.assets[k], x = w.px[k]; const mk = ((w.growth || 2.5) - 2.5) / 100 * a.b * .8;
+      let r = .004 + mk + (R() + R() + R() - 1.5) * a.v * 1.15 + (Math.log(a.p) - Math.log(x.p)) * .006;
+      if (k === 'NAFT') r += ((w.oil || 80) - 80) / 1500; if (k === 'GOLD') r += ((w.infl || 3) - 3) / 300;
+      x.p = Math.max(.4, +(x.p * (1 + r)).toFixed(2)); x.h.push(x.p); if (x.h.length > 48) x.h.shift();
+    }
+  }
+  function trade(k, amt) {
+    const p = S.p, x = S.w.px[k]; const h = p.hold[k] || { q: 0, c: 0 };
+    if (amt > 0) { amt = Math.min(amt, p.cash); if (amt < 1) return; h.q += amt / x.p; h.c += amt; p.cash -= Math.round(amt); p.hold[k] = h; }
+    else { const v = h.q * x.p; const f = Math.min(1, -amt / v); if (!v) return; p.cash += Math.round(v * f * .995); h.c *= 1 - f; h.q *= 1 - f; if (h.q * x.p < 1) delete p.hold[k]; else p.hold[k] = h; }
+  }
+
+  /* ---------- الأحداث والعمليات ---------- */
+  function push(e) { S.queue.push(e); }
+  function ask(id, ctx) { push({ id, ctx: ctx || null }); }
+  function ev(q) { return D.ev[q.id]; }
+  /* يُسقط الأحداث التي اختفى صاحبها: شركة بيعت أو شخص رحل */
+  function purge() {
+    S.queue = S.queue.filter(q => {
+      const e = D.ev[q.id]; if (!e) return q.id === '_note';
+      if ((e.pres && !isPres()) || (e.jail && !jailed()) || (e.ag && !S.p.ag) || (e.if && !e.if(S.p, S.w))) return false;
+      return !(q.ctx && q.ctx.id) || S.p.cos.some(c => c.id === q.ctx.id) || S.p.people.some(x => x.id === q.ctx.id);
+    });
+  }
+  function view() { purge(); const q = S.queue[0]; if (!q) return null; if (q.id === '_note') return { t: q.t, x: q.x, tone: q.tone, c: [['متابعة']] }; const e = ev(q); const c = typeof e.c === 'function' ? e.c(q.ctx) : e.c; return { t: typeof e.t === 'function' ? e.t(q.ctx) : e.t, x: typeof e.x === 'function' ? e.x(q.ctx) : e.x, c: c.map((z, i) => [z[0], i, z[2] ? z[2]() : true]) }; }
+  function note(t, x, tone) { push({ id: '_note', t, x, tone }); }
+  function choose(i) {
+    const q = S.queue.shift(); if (!q) return null; if (q.id === '_note') { after(); return null; }
+    const e = ev(q); const c = (typeof e.c === 'function' ? e.c(q.ctx) : e.c)[i]; const b = snap();
+    const txt = c[1](q.ctx) || ''; const d = diff(b); S.last = { t: typeof e.t === 'function' ? e.t(q.ctx) : e.t, x: txt, d }; if (txt) log(txt); after(); return S.last;
+  }
+  function opOdds(c) {
+    const o = D.ops[S.op.id]; let v = .56 + (stat(c[1]) - c[2]) / 85;
+    if (o.k === 'heist') v += Math.min(.14, S.p.crew * .025) - (S.w.idx.sec - 54) / 300 + (S.p.flags.gear ? .07 : 0);
+    if (o.k === 'spy') v += (S.p.ag.cover - 70) / 400; if (o.k === 'coup') v += (50 - S.w.idx.loyal) / 150;
+    v -= S.op.expo / 500 + Math.max(0, S.p.stress - 60) / 300; return cl(v, .06, .95);
+  }
+  function opStart(id) { const o = D.ops[id]; S.op = { id, st: 0, expo: 0, win: 0, loot: 1, msg: null, end: null }; if (o.days) S.days -= o.days; }
+  function opChoose(i, bonus = 0) {
+    const op = S.op, o = D.ops[op.id], c = o.st[op.st].c[i], ex = c[3] || {}; const pr = cl(opOdds(c) + bonus, .03, .98); const ok = chance(pr);
+    if (ex.pay) S.p.cash -= m(ex.pay);
+    if (ok) { op.win++; op.loot += ex.loot || .05; op.expo += ri(0, 6); if (c[1] in S.p.sk) fx({ [c[1]]: 1.4 }); } else { op.expo += ri(26, 44); op.loot -= .18; fx({ stress: 5 }); }
+    op.msg = { ok, x: ok ? o.st[op.st].ok : o.st[op.st].no }; op.st++;
+    if (op.st >= o.st.length || op.expo >= 100) opEnd(ok);
+    return op.msg;
+  }
+  function opEnd(lastOk) {
+    const op = S.op, o = D.ops[op.id], p = S.p, n = o.st.length; const caught = op.expo >= 78 || (!lastOk && op.expo >= 45 && chance(.5)); const good = !caught && lastOk && op.win >= n / 2; const b = snap();
+    const pay = Math.round(rnd(o.pay[0], o.pay[1]) * S.w.cpi * Math.max(.3, op.loot)); let x;
+    if (o.k === 'heist') {
+      if (good) { const cut = Math.min(.6, p.crew * .09); const net = nice(pay * (1 - cut)); fx({ cash: net, heat: o.heat * .7, happy: 10, stress: 6, karma: -8, stealth: 3 }); p.done[op.id] = 1; cnt('crime'); x = 'نجحت العملية. بعد حصة الفريق بقي ' + cur(net) + '.'; news('سرقة تهز المدينة: ' + o.n + '، ولا أثر للفاعل'); }
+      else if (caught) { fx({ heat: o.heat, stress: 15 }); x = 'انتهت العملية بالأضواء الزرقاء.'; arrest(o.jail, 'سرقة ' + o.n, .9); }
+      else { fx({ heat: o.heat * .6, stress: 10, happy: -6 }); x = 'خروج بأيدٍ فارغة، لكنه خروج.'; }
+    } else if (o.k === 'spy') {
+      const a = p.ag;
+      if (good) { a.done++; a.trust += o.trust * (op.win === n ? 1.2 : .9); fx({ cash: pay, stress: 6, happy: 6 }); a.cover = cl(a.cover - op.expo * .2); x = 'المهمة تمت. مكافأة ' + cur(pay) + ' في حساب لا اسم له.'; if (o.nat) gov({ rel: [o.nat, o.rel || -2] }); p.done[op.id] = 1; }
+      else if (caught) { a.cover = cl(a.cover - 45); a.trust -= 6; x = 'انكشف الغطاء على أرض غريبة.'; ask('spy_caught', { nat: o.nat || 'sahl' }); }
+      else { a.cover = cl(a.cover - op.expo * .3); a.trust -= 3; fx({ stress: 8 }); x = 'انسحاب قبل الانكشاف. المهمة لم تكتمل.'; }
+      while (a.rank < 5 && a.trust >= 30 + a.rank * 22) { a.trust -= 30 + a.rank * 22; a.rank++; note('ترقية في الجهاز', 'الرتبة الجديدة: ' + D.ranks[a.rank][0] + '. لا حفل، لا صور، مصافحة فقط.', 'good'); }
+    } else if (o.k === 'case') {
+      if (good) { cnt('cases'); fx({ rep: 7, fame: 3, happy: 7, cash: pay }); if (p.job) p.job.perf = cl(p.job.perf + 22); S.w.idx.sec = cl(S.w.idx.sec + .6); x = 'أُغلقت القضية. مكافأة ' + cur(pay) + ' وصورة في الجريدة.'; news('الشرطة تحل قضية ' + o.n); }
+      else { fx({ rep: -3, stress: 9, happy: -4 }); if (p.job) p.job.perf = cl(p.job.perf - 8); x = 'القضية عادت إلى الرف. لن تُنسى بسهولة.'; if (caught) { fx({ health: -14 }); x += ' وإصابة في المداهمة.'; } }
+    } else if (o.k === 'escape') {
+      if (good) { p.jail = 0; p.done.esc = 1; p.flags.fug = 24; fx({ heat: 55, happy: 18, stress: 14 }); x = 'حرية بطعم المطر. الاسم صار على كل نشرة مطلوبين.'; news('هروب سجين من السجن المركزي'); newMonth(); }
+      else { p.jail += ri(6, 14); fx({ health: -10, happy: -14 }); x = 'أُحبطت المحاولة. أشهر إضافية وزنزانة منفردة.'; }
+    } else {
+      if (good) { takePower(true); x = 'سقط القصر. الكرسي لك، ومعه كل ما يأتي بعده.'; }
+      else { x = 'فشل الانقلاب. محكمة عسكرية خلال ساعات.'; p.job = null; arrest(o.jail, 'الخيانة العظمى', .2, true); }
+    }
+    op.end = { good, caught, x, d: diff(b) }; log(x, good ? 'good' : 'bad'); S.last = { t: o.n, x, d: op.end.d };
+  }
+  function opClose() { S.op = null; after(); }
+  const cnt = k => { S.p.cnt[k] = (S.p.cnt[k] || 0) + 1; };
+
+  /* ---------- القانون ---------- */
+  function arrest(months, why, fair = 1, hard) { if (isPres()) { ask('scandal', { why }); return; } ask('trial', { months: Math.max(1, Math.round(months * rnd(.7, 1.25))), why, hard: !!hard }); }
+  function sentence(mo, why) {
+    const p = S.p; p.jail += mo; p.record.push({ t: S.t, x: why, mo }); if (p.job) p.job = null; if (p.ag) p.ag = null; if (p.pol) { if (p.pol.office) leaveOffice(); p.pol = null; } p.edu.now = null; fx({ rep: -18, happy: -20, heat: -60 }); p.flags.fug = 0; S.days = 0; news('حكم بالسجن ' + mo + ' شهراً في قضية ' + why);
+  }
+
+  /* ---------- السياسة ---------- */
+  function takePower(force) {
+    const p = S.p; if (!p.pol) p.pol = { party: 2, sup: 40, funds: 0, office: null, left: 0, terms: 0, run: null };
+    p.pol.office = 'pres'; p.pol.left = 48; p.pol.terms = (p.pol.terms || 0) + 1; p.pol.run = null; p.job = null; p.ag = null; S.w.nextEl = 48; p.fame = 95;
+    if (force) { S.w.approval = 38; gov({ free: -20, relAll: -10, loyal: 14 }); news('الجيش يعلن قيادة جديدة للبلاد'); } else { S.w.approval = cl(p.pol.sup, 48, 70); news(p.name + ' يؤدي اليمين الدستورية'); }
+    S.w.pres = p.name; p.home.old = p.home.t; p.home.t = 4; newMonth();
+  }
+  function leaveOffice() { const p = S.p; if (p.pol.office === 'pres') { S.w.pres = pick(D.names.m) + ' ' + pick(D.names.l); S.w.approval = ri(46, 58); S.w.nextEl = 48; if (!p.props.some(x => x.t === 4 && x.live)) { p.home = { t: p.home.old != null ? p.home.old : 3, own: null }; const o = p.props.find(x => x.live); if (o) p.home = { t: o.t, own: o.id }; } p.flags.exPres = true; } p.pol.office = null; p.pol.left = 0; }
+  const runOdds = o => { const p = S.p, q = D.offices[o]; const v = (p.pol.sup - q.need) / 42 + .5 + (p.charm - 50) / 300 + (p.fame - 40) / 400 + Math.min(.12, p.pol.funds / (o === 'pres' ? 3e6 : 3e5) * .12) - p.record.length * .08; return cl(v, .03, .95); };
+
+  /* ---------- مرور الشهر ---------- */
+  function month() {
+    if (!S.p.alive || S.queue.length || S.op) return; const p = S.p, w = S.w, L = []; const add = (k, v) => { v = Math.round(v); if (v) { L.push([k, v]); p.cash += v; } };
+    const b = snap(); fx({ stress: -S.days * .3, happy: S.days * .06 }); const it = 1 - w.tax.income / 100; const fam = 1 + (spouse() ? .55 : 0) + p.people.filter(x => x.kind === 'kid' && x.alive && x.age < 216).length * .35;
+    S.t++; w.mo++; if (w.mo > 11) { w.mo = 0; w.y++; } p.age++;
+    /* دخل */
+    if (!jailed()) {
+      if (p.job) add('الراتب: ' + jobTitle(), salary() * it);
+      if (p.ag) add('راتب الجهاز', D.ranks[p.ag.rank][1] * w.cpi);
+      if (p.ag && p.ag.dbl) add('حساب خارجي', D.ranks[p.ag.rank][1] * 1.6 * w.cpi);
+      if (p.pol && p.pol.office) add('راتب المنصب', D.offices[p.pol.office].pay * w.cpi * it);
+      if (spouse() && spouse().earn) add('دخل شريك الحياة', spouse().earn * w.cpi * it);
+      if (p.turf) add('الحي القديم', p.turf * (380 + p.crew * 95) * w.cpi * rnd(.7, 1.2));
+    }
+    if (p.age >= 62 * 12 && !p.job && !(p.pol && p.pol.office)) add('معاش التقاعد', (1300 + (p.cnt.worked || 0) * 7) * w.cpi);
+    const rentals = p.props.filter(x => !x.live); if (rentals.length) add('إيجارات العقارات', sum(rentals, x => D.homes[x.t].rent * .72 * w.cpi));
+    if (p.save) { const i = p.save * (w.rate - .5) / 1200; p.save += Math.round(i); }
+    const dv = sum(Object.keys(p.hold), k => p.hold[k].q * w.px[k].p * D.assets[k].d / 12); add('أرباح الأسهم', dv);
+    p.cos.forEach(c => { company(c); add(c.name, c.pr * c.own); });
+    /* مصروف */
+    if (!jailed()) {
+      if (!p.home.own && !isPres()) add('الإيجار', -D.homes[p.home.t].rent * w.cpi);
+      add('المعيشة', -(880 * D.life[p.life][1] * fam + (p.life > 1 ? 400 * p.life : 0)) * w.cpi * (1 + (w.tax.vat - 10) / 100));
+      if (p.edu.now) add('الرسوم الدراسية', -D.eduCost[p.edu.now.lv] * w.cpi);
+    } else if (fam > 1) add('مصروف العائلة', -500 * (fam - 1) * w.cpi);
+    if (p.cars.length) add('المركبات', -sum(p.cars, i => D.cars[i].up) * w.cpi);
+    if (p.props.length) add('صيانة العقارات', -sum(p.props, x => D.homes[x.t].price * .0006) * w.cpi);
+    if (p.debt > 0) { const i = p.debt * (w.rate + 4) / 1200; p.debt += Math.round(i); const pay = Math.min(p.debt, Math.max(150, p.debt * .022)); add('قسط القروض', -pay); p.debt = Math.max(0, Math.round(p.debt - pay)); }
+    if (p.cash < 0) { const d = -p.cash; if (p.save > 0) { const t = Math.min(p.save, d); p.save -= t; p.cash += t; } }
+    if (p.cash < 0) { p.debt += Math.round(-p.cash * 1.03); p.cash = 0; fx({ stress: 6, happy: -3 }); if (p.debt > 8000 && p.debt > limit() + p.debt * .6 + Math.max(0, worth()) * .6) { if (!S.queue.some(q => q.id === 'bankrupt')) ask('bankrupt'); } }
+    S.ledger = L;
+    /* الجسد والنفس */
+    const a = age(); const over = Math.max(0, S.load - 24); const hap0 = 50 + D.homes[p.home.t].hap + D.life[p.life][2] + (spouse() ? (spouse().rel - 50) / 8 : -2) + (p.karma - 50) / 20 + Math.min(6, Math.log10(Math.max(1, worth())) - 2) - (p.stress - 30) / 6 - (jailed() ? 22 : 0) - (w.war ? 4 : 0);
+    fx({ stress: (28 - p.stress) * .1 + over * 1.1 + (p.debt > 20 * (salary() + 800) ? 2 : 0) + (isPres() ? 2.2 : 0), happy: (hap0 - p.happy) * .12 + rnd(-1.5, 1.5) });
+    const hpT = cl(74 + (p.fit - 45) * .32 + (w.idx.health - 50) * .15 - Math.max(0, p.stress - 50) * .7 - Math.max(0, a - 40) * .75 - (p.life === 0 ? 8 : 0) - (jailed() ? 8 : 0), 4, 98);
+    fx({ fit: (24 - Math.max(0, a - 45) * .3 - p.fit) * .009 - .1, health: (hpT - p.health) * .045 });
+    fx({ heat: p.flags.fug ? -.5 : -(1.6 + (60 - w.idx.sec) / 60), fame: p.pol && p.pol.office === 'pres' ? 0 : -.35 });
+    if (p.turf) fx({ heat: Math.min(3.4, 1 + p.turf * .32) }); if (p.flags.fug) p.flags.fug--; if (p.flags.gear) p.flags.gear--;
+    career(); study(); people(); spyMonth(); polMonth(); economy(); if (isPres()) rule(); jailMonth();
+    if (!jailed() && p.heat > 58 && chance((p.heat - 52) / 160 * (w.idx.sec / 60) * (1 - w.idx.corr / 260))) arrest(p.flags.fug ? 40 : 8 + p.heat / 6, p.flags.fug ? 'الهروب من العدالة' : 'سلسلة سرقات');
+    S.hist.push(worth()); if (S.hist.length > 240) S.hist = S.hist.filter((x, i) => i % 2 === 0 || i > S.hist.length - 60);
+    random(); death();
+    S.last = null; S.lastDiff = diff(b); if (p.alive) newMonth(); after();
+  }
+
+  function company(c) {
+    const w = S.w, p = S.p, t = D.biz[c.t]; c.mo++;
+    const q = c.q / 100, b = c.b / 100; const eco = 1 + t.beta * (w.growth - 2.3) / 14; const pf = [1.22, 1, .62 + q * .3][c.price], mg = [.84, 1, 1.32][c.price];
+    let u = t.rev * Math.pow(c.n, .93) * (.42 + .36 * q + .36 * b) * eco * pf * (1 + p.sk.biz / 650) * rnd(.88, 1.1) * (jailed() && !c.mgr ? .6 : 1) * (c.hit || 1);
+    c.hit = c.hit && c.hit < .97 ? c.hit + (1 - c.hit) * .35 : 1;
+    const rev = u * mg * w.cpi, cost = (t.rev * .46 * c.n * (.8 + .2 * c.wage) + u * .3) * w.cpi + (c.mgr ? Math.max(1800, t.rev * .035 * c.n) * w.cpi : 0);
+    let pr = rev - cost; if (pr > 0) pr *= 1 - (c.evade ? .3 : 1) * w.tax.corp / 100; if (w.sanc) pr *= .92;
+    c.pr = Math.round(pr); c.rev = Math.round(rev); c.h.push(c.pr); if (c.h.length > 24) c.h.shift();
+    c.q = cl(c.q + (c.mgr ? (62 - c.q) * .05 : -.7) + (c.wage - 1) * 1.4); c.b = cl(c.b + (c.mgr ? (48 - c.b) * .04 : -1.1) + (q > .7 ? .8 : 0));
+    if (c.evade && chance(.028 * (1 - w.idx.corr / 140))) ask('taxraid', { id: c.id });
+  }
+
+  function career() {
+    const p = S.p, j = p.job; if (!j || jailed()) return; j.mo++; p.flags.worked = 1; p.cnt.worked = (p.cnt.worked || 0) + 1; const c = D.careers[j.c];
+    if (j.c === 'creator') {
+      const g = p.fol * (.012 + p.charm / 6000 + p.fame / 3000) * rnd(-.4, 1.6) + rnd(0, 40); p.fol = Math.max(50, Math.round(p.fol + g - p.fol * .008)); const lv = p.fol >= 1e6 ? 4 : p.fol >= 2e5 ? 3 : p.fol >= 3e4 ? 2 : p.fol >= 5e3 ? 1 : 0;
+      if (lv > j.lv) { j.lv = lv; note('مستوى جديد', 'صار الحساب يُعرف باسم: ' + c.lv[lv][0] + '. ' + fmt(p.fol) + ' متابع.', 'good'); } p.fame = Math.max(p.fame, cl(Math.log10(p.fol + 1) * 14 - 28)); return;
+    }
+    j.perf = cl(j.perf + (stat(c.sk) - 48 - j.lv * 5) / 22 - Math.max(0, p.stress - 60) / 12 + rnd(-2, 2.4)); j.since = (j.since || 0) + 1;
+    if (j.c === 'sport' && age() > 35 && chance(.05)) { p.job = null; note('اعتزال', 'الجسد قال كلمته. مباراة وداع وتصفيق طويل.'); fx({ fame: -5, happy: -6 }); return; }
+    if (j.lv < 4 && j.perf >= 72 && j.since >= 11 + j.lv * 9 && chance(.17) && (j.lv < 2 || p.edu.lv >= 2 || c.edu === 0 || j.c === 'police')) { j.lv++; j.since = 0; j.perf = 52; j.raise = 0; fx({ happy: 9, rep: 4 }); note('ترقية', 'المنصب الجديد: ' + jobTitle() + '. الراتب ' + cur(salary()) + ' شهرياً.', 'good'); }
+    else if (j.perf < 14 && chance(.4)) { p.job = null; fx({ happy: -12, stress: 9 }); note('إنهاء خدمة', 'الأداء لم يعد مقنعاً. صندوق كرتوني ومصافحة باردة.', 'bad'); }
+    else if (!j.cover && S.w.growth < 0 && !['police', 'army', 'teach', 'med'].includes(j.c) && chance(.025)) { p.job = null; fx({ happy: -10, stress: 10, cash: salary() * 2 }); note('تسريح جماعي', 'الركود وصل إلى المكتب. تعويض شهرين.', 'bad'); }
+  }
+  function study() {
+    const e = S.p.edu; if (!e.now || jailed()) return; e.now.mo--; e.now.g = cl(e.now.g + (S.p.smart - 45) / 30 - Math.max(0, S.p.stress - 65) / 15 + rnd(-1, 1.3)); fx({ smart: .35 });
+    if (e.now.mo <= 0) { if (e.now.g >= 45) { e.lv = e.now.lv; e.mj = e.now.mj; fx({ smart: 5, happy: 12, rep: 5, stress: -8 }); note('تخرج', D.edu[e.lv] + ' في ' + D.majors[e.mj] + ' بمعدل ' + Math.round(e.now.g) + '. القبعة في الهواء.', 'good'); } else { fx({ happy: -14 }); note('رسوب', 'المعدل ' + Math.round(e.now.g) + ' لا يكفي. الشهادة ضاعت هذه المرة.', 'bad'); } e.now = null; }
+  }
+  function people() {
+    const p = S.p;
+    for (const x of p.people) {
+      if (!x.alive) continue; x.age++; x.rel = cl(x.rel - ({ parent: .5, sibling: .6, friend: 1.1, partner: 1.8, spouse: 1.1, kid: .6, ex: 1 }[x.kind] || 1) * (jailed() ? 1.6 : 1)); const y = x.age / 12;
+      if (y > 62 && chance(Math.pow((y - 55) / 100, 3) * .11)) { x.alive = false; fx({ happy: -14 * x.rel / 80 }); const inh = x.kind === 'parent' ? nice(rnd(3000, 42000) * S.w.cpi) : 0; p.cash += inh; note('وداع', 'رحل ' + x.name + ' عن ' + Math.floor(y) + ' عاماً.' + (inh ? ' وصية قصيرة وميراث ' + cur(inh) + '.' : ''), 'bad'); }
+      if (x.kind === 'kid' && x.age === 216) { fx({ happy: 5 }); log(x.name + ' بلغ الثامنة عشرة.'); }
+    }
+    const s = spouse(); if (s) { s.mo = (s.mo || 0) + 1; if (s.rel < 18 && chance(.18)) ask('divorce', { id: s.id }); }
+    const pr = p.people.find(x => x.kind === 'partner'); if (pr && pr.rel < 15) { pr.kind = 'ex'; fx({ happy: -8 }); log('انتهت العلاقة مع ' + pr.name + ' برسالة قصيرة.', 'bad'); }
+    if (p.flags.preg) { p.flags.preg--; if (!p.flags.preg) { const sx = pick(['m', 'f']); const k = meet('kid', 80, { sex: sx, age: 1, fam: 1 }); k.name = pick(D.names[sx]); k.age = 0; fx({ happy: 16, stress: 8, cash: -m(1500) }); note('مولود جديد', 'وصل ' + k.name + ' إلى العالم. وزنه ثلاثة كيلوغرامات، وأثره على النوم أكبر.', 'good'); } }
+    p.people = p.people.filter(x => x.alive || x.kind === 'parent' || x.kind === 'kid' || x.kind === 'spouse').filter(x => !(x.rel < 3 && (x.kind === 'friend' || x.kind === 'ex')));
+  }
+  function spyMonth() {
+    const a = S.p.ag; if (!a) return; a.cover = cl(a.cover + 1.6); if (a.dbl) { a.leak += rnd(1, 5); if (chance(a.leak / 900)) ask('mole', {}); }
+    if (a.cover < 22 && chance(.3)) ask('blown', {});
+  }
+  function polMonth() {
+    const p = S.p, w = S.w, q = p.pol;
+    if (q) {
+      q.sup = cl(q.sup + (p.charm - 50) / 90 + (p.rep - 50) / 80 - .45 + (q.office && q.office !== 'pres' ? .3 : 0));
+      if (q.run) { q.run.mo--; if (q.run.mo <= 0) { const o = q.run.o, win = chance(runOdds(o)); const pct = win ? rnd(50.5, 62) : rnd(28, 49.5); q.run = null;
+        if (win) { if (o === 'pres') takePower(); else { q.office = o; q.left = D.offices[o].term; if (p.job && !p.job.cover) p.job = null; } fx({ happy: 16, fame: 14, rep: 6 }); note('فوز في الانتخابات', pct.toFixed(1) + '% من الأصوات. المنصب: ' + offTitle(o) + '.', 'good'); news(p.name + ' يفوز بـ' + pct.toFixed(1) + '%'); }
+        else { q.sup = cl(q.sup - 6); fx({ happy: -14, stress: 8 }); note('خسارة الانتخابات', pct.toFixed(1) + '% فقط. خطاب قصير ووعد بالعودة.', 'bad'); } } }
+      if (q.office && q.office !== 'pres') { q.left--; if (q.left <= 0) { note('نهاية الولاية', 'انتهت مدة المنصب: ' + offTitle(q.office) + '. الباب مفتوح للترشح من جديد.'); q.office = null; } }
+    }
+    w.nextEl--;
+    if (!isPres() && w.nextEl <= 0) { if (chance(cl(w.approval / 100, .2, .8))) news('الرئيس ' + w.pres + ' يفوز بولاية جديدة'); else { w.pres = pick(D.names.m) + ' ' + pick(D.names.l); w.approval = ri(50, 62); news('انتخابات تاريخية: ' + w.pres + ' رئيساً للبلاد'); } w.nextEl = 48; }
+  }
+  function economy() {
+    const w = S.w, i = w.idx, pr = isPres(); const tr = w.nations.filter(n => n.trade).length, sc = w.nations.filter(n => n.sanc).length;
+    w.shock *= .93; w.inflShock *= .9; w.oil = Math.max(25, w.oil + (80 - w.oil) * .04 + rnd(-6, 6)); let law = 0, li = 0;
+    for (const k in w.laws) if (w.laws[k]) { law += (D.laws[k].m.growth || 0); li += (D.laws[k].m.infl || 0); }
+    const g = 2.2 + (i.infra - 50) * .03 + (i.edu - 50) * .02 + (i.sec - 50) * .015 - (i.corr - 40) * .025 - (w.tax.income - 15) * .05 - (w.tax.corp - 20) * .05 - (w.tax.vat - 10) * .06 + tr * .22 - sc * .6 - (w.war ? 2.6 : 0) + w.shock + law - Math.max(0, w.debt / w.gdp - .7) * 3 + (w.oil - 80) / 60;
+    w.growth = cl(w.growth + (g - w.growth) * .14 + rnd(-.32, .32), -14, 14);
+    const def = Math.max(0, w.last.exp - w.last.rev); const inf = 2.1 + def * 600 / w.gdp + (w.oil - 80) / 35 + (w.war ? 3.5 : 0) + w.inflShock + li + (w.growth - 3) * .2 - (w.rate - 5) * .3;
+    w.infl = cl(w.infl + (inf - w.infl) * .15 + rnd(-.2, .2), -2, 60); w.unemp = cl(w.unemp + (8.6 - (w.growth - 2.4) * 1.1 - w.unemp) * .1, 2, 40);
+    if (!pr) w.rate = cl(w.rate + (2 + w.infl * .9 - w.rate) * .06, .5, 30);
+    w.cpi *= 1 + w.infl / 1200; w.gdp *= 1 + (w.growth + w.infl * .5) / 1200; w.house = Math.max(.4, w.house * (1 + (w.growth * .9 + w.infl * .7 - (w.rate - 4) * .5) / 1200 + rnd(-.006, .006))); w.sanc = sc;
+    /* ميزانية */
+    const base = w.gdp / 12; let law$ = 0; for (const k in w.laws) if (w.laws[k]) law$ += (D.laws[k].m.cost || 0) * w.gdp / 120;
+    const rev = base * (w.tax.income * .35 + w.tax.corp * .2 + w.tax.vat * .4) / 100 * (1 - i.corr * .003) + .75 * w.oil / 80 * w.gdp / 120; const spend = sum(Object.keys(w.budget), k => w.budget[k]) + law$ + (w.war ? .55 : 0) + w.debt * .04 / 12;
+    w.last = { rev, exp: spend }; w.treasury += rev - spend; if (w.treasury < 0) { w.debt -= w.treasury; w.treasury = 0; }
+    if (!pr) { const f = w.gdp / 120; for (const k in w.budget) w.budget[k] += ((D0[k] * f) - w.budget[k]) * .1; if (w.treasury > 25) w.treasury -= .3; w.debt = Math.min(w.debt, w.gdp * .8); }
+    const need = base * .035; const tgt = k => 58 * Math.pow(w.budget[k] / need, .75) - i.corr * .06;
+    ['health', 'edu', 'sec', 'mil', 'infra'].forEach(k => i[k] = cl(i[k] + (tgt(k) - i[k]) * .035 + rnd(-.3, .3)));
+    i.corr = cl(i.corr + (pr ? .12 : (46 - i.corr) * .03) + rnd(-.35, .35)); i.loyal = cl(i.loyal + (w.budget.mil / need - 1) * .7 + (62 - i.loyal) * .02);
+    for (const k in w.laws) if (w.laws[k]) { const M = D.laws[k].m; if (M.corr) i.corr = cl(i.corr + M.corr); if (M.health) i.health = cl(i.health + M.health); if (M.relAll) gov({ relAll: M.relAll }); }
+    const wl = w.budget.welfare / need; let la = 0; for (const k in w.laws) if (w.laws[k]) la += (D.laws[k].m.ap || 0) * 5;
+    const at = 47 + (w.growth - 2.3) * 3.6 - (w.infl - 3) * 1.9 - (w.unemp - 8.5) * 1.4 + (i.health + i.edu + i.sec + i.infra - 210) * .09 - (i.corr - 42) * .22 + (wl - 1) * 9 - (w.tax.income - 15) * .35 - (w.tax.vat - 10) * .6 + (i.free - 50) * .05 + la + (pr ? (S.p.charm - 50) * .1 + (S.p.rep - 50) * .06 : 0) + (w.war ? w.war.front * .08 - w.war.mo * .4 : 0);
+    w.approval = cl(w.approval + (at - w.approval) * .13 + rnd(-1.4, 1.4)); stepAssets(w);
+    const H = w.h; H.growth.push(+w.growth.toFixed(2)); H.infl.push(+w.infl.toFixed(2)); H.ap.push(Math.round(w.approval)); for (const k in H) if (H[k].length > 60) H[k].shift();
+    w.nations.forEach(n => { n.rel = cl(n.rel + rnd(-1, 1) + (n.trade ? .25 : 0) + (n.ally ? .25 : 0) - (n.sanc ? .5 : 0)); });
+    if (w.war) war(); else if (!pr && chance(.0025)) { const n = nation(pick(['sahl', 'jabal'])); w.war = { id: n.id, front: 0, mo: 0, us: 0, them: 0, st: 1 }; n.rel = 5; n.trade = n.ally = false; news('اندلاع الحرب مع ' + n.n); note('حرب', 'استيقظت المدينة على صافرات الإنذار. الحرب مع ' + n.n + ' بدأت.', 'bad'); }
+    if (S.t % 2 === 0) headline();
+  }
+  const D0 = { health: .35, edu: .35, sec: .3, mil: .35, infra: .3, welfare: .35 };
+  function headline() {
+    const w = S.w, o = []; if (w.growth < -.5) o.push('الاقتصاد ينكمش: النمو ' + w.growth.toFixed(1) + '%', 'محلات تغلق أبوابها في شارع التجار'); if (w.growth > 4.5) o.push('طفرة اقتصادية: النمو ' + w.growth.toFixed(1) + '%', 'رافعات البناء تملأ أفق العاصمة');
+    if (w.infl > 7) o.push('الأسعار تلتهم الرواتب: التضخم ' + w.infl.toFixed(1) + '%'); if (w.oil > 105) o.push('النفط يتجاوز ' + Math.round(w.oil)); if (w.oil < 55) o.push('هبوط حاد في أسعار النفط');
+    const k = pick(Object.keys(D.assets)), h = w.px[k].h; const ch = (h[h.length - 1] / h[Math.max(0, h.length - 3)] - 1) * 100; if (Math.abs(ch) > 9) o.push(D.assets[k].n + (ch > 0 ? ' يقفز ' : ' يهوي ') + Math.abs(ch).toFixed(0) + '% خلال شهرين');
+    if (w.idx.sec < 40) o.push('موجة سرقات تقلق سكان العاصمة'); if (w.house > 1.5) o.push('الشباب خارج سوق العقار'); o.push('استطلاع: ' + Math.round(w.approval) + '% يؤيدون الرئاسة', pick(['افتتاح معرض الكتاب السنوي', 'منتخب البلاد يتأهل بصعوبة', 'أمطار غزيرة تغلق طرقاً رئيسية', 'مهرجان المدينة القديمة يعود', 'دراسة: سكان العاصمة ينامون أقل', 'خلاف على موعد إغلاق المقاهي'])); news(pick(o));
+  }
+  function war() {
+    const w = S.w, W = w.war, n = nation(W.id); W.mo++; const al = w.nations.filter(x => x.ally && x.id !== W.id).length; const adv = (w.idx.mil - n.mil) * .13 + al * 1.6 + (W.st - 1) * 2.2 + rnd(-8, 8) + (w.idx.loyal - 60) * .04; W.front = cl(W.front + adv, -100, 100);
+    W.us += ri(80, 420) * (1 + W.st * .6); W.them += ri(80, 420) * (1 + Math.max(0, adv) / 6); if (W.front >= 100) endWar('win'); else if (W.front <= -100) endWar('lose'); else if (!isPres() && W.mo > 8 && chance(.12)) endWar('peace');
+  }
+  function endWar(r) {
+    const w = S.w, n = nation(w.war.id), W = w.war; w.war = null; if (r === 'win') { gov({ ap: 18, tr: 4, loyal: 10, growth: .8 }); n.rel = 25; n.mil = cl(n.mil - 18); if (isPres()) S.p.flags.warWon = 1; note('انتصار', 'استسلمت ' + n.n + ' بعد ' + W.mo + ' شهراً. الساحات امتلأت بالأعلام.', 'good'); news('النصر على ' + n.n); }
+    else if (r === 'lose') { gov({ ap: -28, tr: -6, loyal: -20, growth: -2, mil: -15 }); n.rel = 20; note('هزيمة', 'وُقعت وثيقة استسلام أمام ' + n.n + '. الصمت في الشوارع أثقل من القصف.', 'bad'); news('هزيمة أمام ' + n.n); if (isPres() && chance(.5)) ask('ousted', { why: 'الهزيمة في الحرب' }); }
+    else { gov({ ap: 5, growth: .4 }); n.rel = 36; if (isPres()) S.p.flags.peace = 1; news('توقيع اتفاق سلام مع ' + n.n); }
+  }
+  function rule() {
+    const p = S.p, w = S.w, q = p.pol; q.left = w.nextEl; q.sup = w.approval; p.rep = cl(p.rep + (w.approval - p.rep) * .05);
+    if (w.approval < 17) { q.low = (q.low || 0) + 1; if (q.low >= 3) { q.low = 0; ask('impeach'); } } else q.low = 0;
+    if (w.idx.loyal < 26 && chance(.12)) ask('coup_vs'); if (p.flags.graft && chance(.012 * p.flags.graft * (w.idx.free / 55))) ask('scandal', { why: 'أموال عامة في حسابات خاصة' });
+    if (w.nextEl <= 0) ask('reelect'); else if (w.nextEl === 3) news('ثلاثة أشهر على الانتخابات الرئاسية');
+  }
+  function jailMonth() { const p = S.p; if (p.jail <= 0) return; p.jail--; fx({ health: -.6, happy: -1 }); if (p.jail === 0) { p.flags.out = 1; note('إفراج', 'البوابة الحديدية تُغلق خلفك هذه المرة. الشمس أقوى مما تتذكر.', 'good'); fx({ happy: 14 }); } }
+  function random() {
+    if (S.queue.length > 1) return; const p = S.p; if (!chance(jailed() ? .3 : isPres() ? .7 : .46)) return;
+    const pool = []; let tot = 0; for (const k in D.ev) { const e = D.ev[k]; if (!e.w || (e.once && S.seen[k]) || (S.seen[k] && S.t - S.seen[k] < (e.cd || 14))) continue; if (e.jail ? !jailed() : jailed()) continue; if (e.pres ? !isPres() : isPres() && !e.any) continue; if (e.if && !e.if(p, S.w)) continue; pool.push([k, e.w]); tot += e.w; }
+    let r = R() * tot; for (const [k, w] of pool) { r -= w; if (r <= 0) { S.seen[k] = S.t; const e = D.ev[k]; ask(k, e.ctx ? e.ctx(p, S.w) : null); return; } }
+  }
+  function death(force) {
+    const p = S.p, a = age(); const base = a < 40 ? .00004 : Math.pow((a - 32) / 70, 5) * .026; let why = null;
+    if (force) why = force; else if (p.health <= 1) why = 'تدهور الصحة'; else if (chance(base * (1.7 - p.health / 100))) why = a > 70 ? 'أسباب طبيعية' : pick(['نوبة قلبية', 'مرض مفاجئ', 'حادث سير']);
+    if (why) { p.alive = false; S.queue = []; S.op = null; S.over = { why, age: a, worth: worth(), title: S.peak || title() }; news('رحيل ' + p.name + ' عن ' + a + ' عاماً'); log('النهاية: ' + why + ' في سن ' + a + '.', 'bad'); }
+  }
+  function heirs() { return S.p.people.filter(x => x.kind === 'kid' && x.alive); }
+  function inherit(id) {
+    const o = S.p, k = person(id), est = Math.max(0, Math.round((o.cash + o.save - o.debt) * .9)); const wait = Math.max(0, 216 - k.age); const n = S.p.people.filter(x => x.kind === 'kid' && x.alive).length || 1;
+    const p = JSON.parse(JSON.stringify(o)); Object.assign(p, { name: k.name.split(' ')[0] + ' ' + (k.fam || o.fam), fam: k.fam || o.fam, sex: k.sex, age: k.age + wait, alive: true, health: 88, happy: 48, stress: 22, smart: cl(o.smart * .5 + ri(12, 45)), charm: cl(o.charm * .5 + ri(12, 45)), fit: ri(45, 72), rep: cl(40 + (o.rep - 50) * .4), heat: 0, fame: o.fame * .4, karma: 60, cash: Math.round(est / n) + 1200, save: 0, debt: 0, edu: { lv: 0, mj: null, now: null }, job: null, crew: 0, turf: 0, ag: null, pol: null, fol: 0, jail: 0, record: [], flags: {}, cnt: {}, done: {}, look: ri(0, 999), life: 1 });
+    for (const s in p.sk) p.sk[s] = cl(ri(5, 18) + o.sk[s] * .15); const live = p.props.find(x => x.live); p.home = live ? { t: live.t, own: live.id } : { t: Math.min(2, o.home.t), own: null };
+    p.people = []; o.people.forEach(x => { if (!x.alive || x.id === id) return; if (x.kind === 'kid') p.people.push({ ...x, kind: 'sibling' }); else if (x.kind === 'spouse') p.people.push({ ...x, kind: 'parent' }); });
+    if (isPres()) { S.w.pres = pick(D.names.m) + ' ' + pick(D.names.l); S.w.nextEl = 48; }
+    S.p = p; S.gen++; S.over = null; S.role = 'random'; S.peak = null; S.w.y += Math.floor(wait / 12); S.hist = [worth()]; S.last = null; log('الجيل ' + S.gen + ': ' + p.name + ' يرث الاسم وما تبقى.'); newMonth();
+  }
+
+  /* ---------- لقطات للفرق ---------- */
+  function snap() { const p = S.p, o = { cash: p.cash, fol: p.fol, sup: p.pol ? p.pol.sup : 0, ap: S.w.approval, tr: S.w.treasury }; for (const k in D.stats) o[k] = p[k]; for (const k in D.skills) o[k] = p.sk[k]; if (p.job) o.perf = p.job.perf; return o; }
+  function diff(b) {
+    const a = snap(), r = []; const nm = { ...D.stats, ...D.skills, cash: 'المال', fol: 'المتابعون', perf: 'الأداء', sup: 'التأييد', ap: 'الشعبية', tr: 'الخزينة' };
+    for (const k in nm) { if (a[k] == null || b[k] == null) continue; const d = a[k] - b[k]; if ((k === 'ap' || k === 'tr') && !isPres()) continue; if (k === 'sup' && isPres()) continue; if (Math.abs(d) < (k === 'tr' ? .05 : .5)) continue; r.push([nm[k], k === 'tr' ? +d.toFixed(1) : Math.round(d), D.badUp.includes(k) ? d < 0 : d > 0, k]); } return r;
+  }
+  function after() {
+    const p = S.p; purge(); if (!p.alive) return; for (const [k, n, f] of D.ach) if (!S.ach[k]) { let ok = false; try { ok = f(S); } catch (e) { } if (ok) { S.ach[k] = S.t || 1; if (S.t > 0) log('إنجاز: ' + n, 'good'); } }
+    if (p.pol && p.pol.office) S.peak = offTitle(p.pol.office); else if (!S.peak || !p.jail) S.peak = S.peak && /رئيس/.test(S.peak) ? S.peak : title();
+  }
+
+  /* ---------- تنفيذ الأفعال ---------- */
+  function can(id, arg) {
+    const a = D.act[id]; if (!a || (a.show && !a.show(S.p, S.w))) return 'غير متاح'; if (S.queue.length || S.op) return 'حدث ينتظر قرارك';
+    const d = val(a.days, arg) || 0; if (d > S.days) return 'يحتاج ' + d + ' أيام'; const c = val(a.cost, arg) || 0; if (c > S.p.cash) return 'المال لا يكفي'; return a.can ? a.can(arg, S.p, S.w) : true;
+  }
+  const val = (v, arg) => typeof v === 'function' ? v(arg, S.p, S.w) : v;
+  function act(id, arg) {
+    const ok = can(id, arg); if (ok !== true) return { err: ok }; const a = D.act[id], b = snap(), t = val(a.n, arg); S.days -= val(a.days, arg) || 0; const c = val(a.cost, arg) || 0; S.p.cash -= c;
+    const r = a.run(arg, S.p, S.w); if (S.op) return { op: true }; const x = typeof r === 'string' ? { x: r } : r || {}; S.last = { t, x: x.x || '', tone: x.tone, d: diff(b), at: a.at }; if (x.x && !x.q) log(x.x, x.tone); after(); return S.last;
+  }
+  /* نتيجة الفعل الحر من راوي الذكاء الاصطناعي، مع حدود تمنع كسر الاقتصاد */
+  function free(r, asked) {
+    const b = snap(), p = S.p, e = r && r.effects || {}; const num = (v, k) => { v = +v; return isFinite(v) ? cl(v, -k, k) : 0; }; const o = {};
+    for (const k of ['health', 'happy', 'stress', 'rep', 'karma']) if (e[k]) o[k] = num(e[k], 18); for (const k of ['smart', 'charm', 'fit', 'fame']) if (e[k]) o[k] = num(e[k], 6); if (e.heat) o.heat = num(e.heat, 30); for (const k in D.skills) if (e[k]) o[k] = num(e[k], 5);
+    const cap = Math.max(4000 * S.w.cpi, worth() * .08); if (e.cash) o.cash = cl(Math.round(num(e.cash, 1e12)), -Math.max(0, p.cash), cap); fx(o); S.days -= cl(Math.round(+r.days || 2), 1, S.days);
+    const j = Math.round(num(r.jail, 60)); S.last = { t: asked, x: String(r.story || '').slice(0, 900), d: diff(b), at: 'free' }; log(String(r.title || asked).slice(0, 90)); if (j > 0 && !jailed()) arrest(j, String(r.title || 'مخالفة').slice(0, 50)); after(); return S.last;
+  }
+
+  return { get S() { return S; }, set S(v) { S = v; }, start, month, act, can, val, choose, view, opStart, opChoose, opOdds, opClose, trade, worth, title, salary, limit, commits, coVal, propVal, holdVal, isPres, jailed, stat, age, nation, person, spouse, heirs, inherit, free, runOdds, jobTitle, offTitle, cur, short, fmt, newMonth, death,
+    h: { fx, gov, log, news, note, ask, meet, m, nice, ri, rnd, pick, chance, cl, cnt, arrest, sentence, takePower, leaveOffice, endWar, newCo, stat, cur, fmt, person, nation, spouse } };
+})();
