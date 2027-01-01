@@ -2,22 +2,30 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark">
 <title>ألف حياة</title>
-<meta name="claude:search" content="لعبة نصية بالعربية تحاكي الحياة الواقعية. يقرأ اللاعب نصاً قصيراً يحكي ما يحدث، ثم يختار من قائمة كلمات بسيطة أو يكتب كلمة. يبدأ شخصاً عادياً أو رجل أعمال أو سارقاً أو جاسوساً أو رئيس دولة أو محققاً أو صانع محتوى. الشاشة كتلة لون فيها النص وتحتها قائمة مرقمة. تشبه ألعاب المغامرات النصية وألعاب محاكاة الحياة.">
+<meta name="claude:search" content="لعبة حياة بالنصوص وبالدارجة المغربية على شكل محادثة. اللاعب كيكتب شنو بغا يدير واللعبة كتجاوبو ببطاقات ملونة. الفوق كاينة الساعة والبلاصة والفلوس وستة مؤشرات: الصحة والطاقة والشبع والفرحة والسمعة والبوليس. الأدوار: واحد عادي، مول البزنس، شفار، جاسوس، رئيس دولة، محقق، صانع محتوى. خلفية كحلة وأزرار سريعة وبوطونة صيفط.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Kufi+Arabic:wght@500;700;800&family=Noto+Sans+Arabic:wght@400;500;700&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><div id="band" hidden></div><div id="story" role="status"><h1>ألف حياة</h1></div></header>
-<main id="list"></main>
-<footer id="dock" hidden>
-  <form id="say"><label for="w">اكتب كلمة أو رقماً</label><input id="w" maxlength="240" autocomplete="off" enterkeyhint="go"><button>نفّذ</button></form>
-  <div><button id="back">رجوع</button><button id="skip">تخطي</button><button id="turn"></button></div>
-</footer>
-<div id="toast" role="alert"></div>
+<div id="app">
+  <header id="hd" hidden>
+    <div class="r1"><span class="clk" id="clk"></span><span class="plc" id="plc"></span><span class="ai" id="aip" hidden>🤖 الراوي</span><button id="mb" type="button" aria-label="القائمة">☰</button></div>
+    <div class="r2"><span class="mn" id="mn"></span><span class="wt" id="wt"></span></div>
+    <div class="bars" id="bars"></div>
+  </header>
+  <main id="log" role="log" aria-live="polite" hidden></main>
+  <section id="start"></section>
+  <footer id="ft" hidden>
+    <div id="chips" role="group" aria-label="اقتراحات"></div>
+    <form id="bar"><label for="cmd">شنو بغيتي دير؟</label><input id="cmd" maxlength="240" autocomplete="off" autocapitalize="off" enterkeyhint="send" placeholder="كتب شنو بغيتي دير…"><button id="send">صيفط</button></form>
+  </footer>
+  <div id="toast" role="alert"></div>
+</div>
 <script src="js/data.js"></script>
 <script src="js/engine.js"></script>
 <script src="js/events.js"></script>
