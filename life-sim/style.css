@@ -83,6 +83,10 @@ main>*{flex:none}
 #nw>label,#nw legend{display:block;font:700 15px/1.8 var(--kufi);margin:18px 0 7px;padding:0}
 #nw input:not([type=radio]){width:100%;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 15px;font-size:16px}
 #nw fieldset{border:0;margin:20px 0 0;padding:0;min-width:0}#nw legend{margin:0 0 7px}
+.age{display:grid;grid-template-columns:60px minmax(0,1fr) 60px;gap:4px 10px;align-items:center;margin-top:18px}
+.age label{grid-column:1/3;font:700 15px/1.8 var(--kufi)}.age output{font:800 17px/1.8 var(--kufi);color:var(--ac);white-space:nowrap;text-align:end;justify-self:end}
+.age button{height:44px;border-radius:12px;background:var(--card);border:1px solid var(--line);text-align:center;font-size:21px;line-height:1}
+#nw .age input{padding:0;border:0;background:none;height:44px;accent-color:var(--ac);margin:0}
 .pick{display:grid;gap:8px}.pick.s{grid-template-columns:1fr 1fr}
 .pick label{position:relative;display:grid;grid-template-columns:30px minmax(0,1fr);column-gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:9px 14px;min-height:50px;cursor:pointer}
 .pick.s label{display:flex;justify-content:center;font-weight:700}

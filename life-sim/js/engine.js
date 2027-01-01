@@ -1,5 +1,5 @@
 'use strict';
-/* محرك المحاكاة: لا يعرف شيئاً عن الواجهة. الدور = شهر، ولكل شهر أيام حرة. */
+/* محرك المحاكاة: لا يعرف شيئاً عن الواجهة. الوقت بالسوايع: كل فعل ساعة ولا ساعتين، والنهار فيه ماكلة ونعاس، والحسابات الكبار كل 30 نهار. */
 const G = (() => {
   let S = null;
   const R = () => Math.random();
@@ -17,6 +17,9 @@ const G = (() => {
   /* الجمع: شهر، شهرين، 5 شهور، 14 شهر */
   const many = (n, one, two, pl) => n === 1 ? one : n === 2 ? two : n >= 3 && n <= 10 ? n + ' ' + pl : n + ' ' + one;
   const mon = n => many(n, 'شهر', 'شهرين', 'شهور'), dy = n => many(n, 'نهار', 'يوماين', 'أيام').replace('نهار', n > 10 ? 'يوم' : 'نهار');
+  /* المدة: 20 دقيقة، نص ساعة، ساعة ونص، جوج سوايع، 3 سوايع */
+  const hr = n => { n = Math.round(n); const h = Math.floor(n / 60), k = n % 60; if (!h) return k === 30 ? 'نص ساعة' : k === 15 ? 'ربع ساعة' : k + (k > 2 && k < 11 ? ' دقايق' : ' دقيقة'); return (h === 1 ? 'ساعة' : h === 2 ? 'جوج سوايع' : h < 11 ? h + ' سوايع' : h + ' ساعة') + (k === 30 ? ' ونص' : k === 15 ? ' وربع' : k ? ' و' + k + ' دقيقة' : ''); };
+  const hm = n => String(Math.floor(n / 60) % 24).padStart(2, '0') + ':' + String(Math.round(n) % 60).padStart(2, '0');
   const isPres = () => !!(S.p.pol && S.p.pol.office === 'pres');
   const jailed = () => S.p.jail > 0;
   const stat = k => k in S.p.sk ? S.p.sk[k] : (S.p[k] || 0);
@@ -31,6 +34,7 @@ const G = (() => {
     for (const k in o) {
       const v = o[k];
       if (k === 'cash') p.cash += Math.round(v);
+      else if (k === 'hb') p.hb = cl(p.hb + (v > 0 ? v * cl(1.1 - p.hb / 90, .14, 1) : v));
       else if (k in p.sk) p.sk[k] = cl(p.sk[k] + v);
       else p[k] = cl(p[k] + v);
     }
@@ -76,28 +80,31 @@ const G = (() => {
   }
   function start(o) {
     const role = D.roles[o.role]; const sex = o.sex || 'm';
-    S = { v: 1, t: 0, uid: 0, gen: 1, role: o.role, start: o.role, days: 0, max: 0, log: [], news: [], queue: [], op: null, last: null, ledger: [], hist: [], over: null, ach: {}, seen: {}, min: 480 + ri(0, 50), pl: 'home' };
+    S = { v: 1, t: 0, uid: 0, gen: 1, role: o.role, start: o.role, d: 0, day: 1, due: 0, use: {}, cd: {}, sys: [], dl: {}, pay: 0, eat: 0, gs: 0, gig: 0, off: 0, log: [], news: [], queue: [], op: null, last: null, ledger: [], hist: [], over: null, ach: {}, seen: {}, min: 480 + ri(0, 50), pl: 'home' };
     S.w = world(o);
     const nm = (o.name || '').trim().replace(/\s+/g, ' '), ln = nm.split(' ').slice(1).join(' ') || pick(D.names.l);
     S.p = {
-      name: nm || pick(D.names[sex]) + ' ' + ln, fam: ln, sex, age: role.age * 12 + ri(0, 11), alive: true,
+      name: nm || pick(D.names[sex]) + ' ' + ln, fam: ln, sex, age: Math.round(cl(+o.age || role.age, 18, 80)) * 12 + ri(0, 11), alive: true, en: 92, wk: 0, gd: {}, sold: 0, hb: 0, kit: [],
       health: ri(74, 92), happy: ri(52, 68), stress: ri(15, 30), food: 80, smart: ri(38, 60), charm: ri(35, 60), fit: ri(40, 62), rep: 45, heat: 0, fame: 0, karma: 60,
       sk: { biz: ri(5, 18), tech: ri(8, 22), stealth: ri(5, 15), combat: ri(8, 20), pol: ri(3, 12), lang: ri(8, 20) },
       cash: 2500, save: 0, debt: 0, edu: { lv: 0, mj: null, now: null }, job: null, home: { t: 0, own: null }, props: [], cars: [], life: 1,
       hold: {}, cos: [], crew: 0, turf: 0, ag: null, pol: null, fol: 0, jail: 0, record: [], people: [], flags: {}, cnt: {}, done: {}, look: Math.floor(R() * 1000)
     };
     const p = S.p;
-    meet('parent', ri(60, 85), { sex: 'f', age: p.age + ri(22, 32) * 12 }); meet('parent', ri(50, 80), { sex: 'm', age: p.age + ri(25, 38) * 12, fam: 0 });
+    /* العمر المختار كيأثر: الوالدين اللي فاتو التسعين ما كيبقاوش، والصحة واللياقة كينقصو مع الكبر */
+    const ma = p.age + ri(22, 32) * 12, pa = p.age + ri(25, 38) * 12; if (ma < 1080) meet('parent', ri(60, 85), { sex: 'f', age: ma }); if (pa < 1080) meet('parent', ri(50, 80), { sex: 'm', age: pa, fam: 0 });
+    const old = Math.max(0, p.age / 12 - 45); p.health = cl(p.health - old * .7, 40); p.fit = cl(p.fit - old * .7, 18);
     if (chance(.75)) meet('sibling', ri(45, 80), { age: Math.max(60, p.age + ri(-90, 90)) });
     meet('friend', ri(50, 72));
     const setup = {
       citizen() { p.edu.lv = 1; p.cash = 2600; p.job = { c: 'office', lv: 0, perf: 52, mo: 0 }; },
-      business() { p.edu.lv = 2; p.edu.mj = 'biz'; p.cash = 95000; p.debt = 60000; p.sk.biz = 48; p.charm = Math.max(p.charm, 55); p.home.t = 2; p.cars = [2]; p.rep = 52; p.life = 1; p.cos.push(newCo('ecom', 'النخلة للتجارة')); p.cos[0].n = 4; p.cos[0].q = 64; p.cos[0].b = 52; },
+      business() { p.edu.lv = 2; p.edu.mj = 'biz'; p.cash = 95000; p.debt = 60000; p.sk.biz = 48; p.charm = Math.max(p.charm, 55); p.home.t = 2; p.cars = [2]; p.rep = 52; p.life = 1; p.cos.push(newCo('ecom', 'النخلة للتجارة')); p.cos[0].n = 4; p.cos[0].q = 64; p.cos[0].b = 52; company(p.cos[0]); },
       thief() { p.cash = 850; p.sk.stealth = 46; p.sk.combat = 32; p.fit = 66; p.heat = 12; p.rep = 25; p.karma = 32; p.crew = 1; const f = meet('friend', 62); f.name += ' (شريك)'; },
       spy() { p.edu.lv = 2; p.edu.mj = 'pol'; p.cash = 14000; p.sk.stealth = 48; p.sk.lang = 52; p.sk.combat = 45; p.sk.tech = 38; p.smart = Math.max(p.smart, 64); p.charm = Math.max(p.charm, 56); p.home.t = 1; p.ag = { rank: 1, cover: 82, trust: 20, done: 0, dbl: null, leak: 0 }; p.job = { c: 'media', lv: 0, perf: 55, mo: 4, cover: true }; },
-      president() { p.edu.lv = 3; p.edu.mj = 'pol'; p.cash = 320000; p.sk.pol = 66; p.charm = Math.max(p.charm, 66); p.smart = Math.max(p.smart, 62); p.rep = 62; p.fame = 88; p.home.t = 4; p.cars = [2]; p.life = 2; p.pol = { party: ri(0, 3), sup: 55, funds: 200000, office: 'pres', left: 48, terms: 1, run: null }; S.w.approval = 54; S.w.nextEl = 48; const s = meet('spouse', 72, { sex: sex === 'm' ? 'f' : 'm', age: p.age - 30 }); s.mo = 200; meet('kid', 70, { age: 14 * 12 }); },
+      president() { p.edu.lv = 3; p.edu.mj = 'pol'; p.cash = 320000; p.sk.pol = 66; p.charm = Math.max(p.charm, 66); p.smart = Math.max(p.smart, 62); p.rep = 62; p.fame = 88; p.home.t = 4; p.cars = [2]; p.life = 2; p.pol = { party: ri(0, 3), sup: 55, funds: 200000, office: 'pres', left: 48, terms: 1, run: null }; S.w.approval = 54; S.w.nextEl = 48; if (p.age > 25 * 12) { const s = meet('spouse', 72, { sex: sex === 'm' ? 'f' : 'm', age: p.age - 30 }); s.mo = Math.min(200, p.age - 290); } if (p.age > 36 * 12) meet('kid', 70, { age: 14 * 12 }); },
       police() { p.edu.lv = 1; p.cash = 6000; p.sk.combat = 44; p.sk.stealth = 30; p.fit = 68; p.smart = Math.max(p.smart, 56); p.rep = 58; p.home.t = 1; p.job = { c: 'police', lv: 1, perf: 55, mo: 0 }; },
       creator() { p.cash = 1800; p.charm = Math.max(p.charm, 64); p.sk.tech = 34; p.fol = 640; p.job = { c: 'creator', lv: 0, perf: 50, mo: 0 }; },
+      dealer() { p.cash = 700; p.sk.stealth = 30; p.sk.combat = 26; p.sk.biz = 20; p.heat = 6; p.rep = 30; p.karma = 38; p.hb = 8; p.gd = { hash: 6 }; const f = meet('friend', 60); f.name += ' (ولد الحومة)'; },
       random() {
         const luck = R(); p.cash = nice(luck < .55 ? rnd(100, 1500) : luck < .9 ? rnd(3000, 15000) : rnd(80000, 600000)); p.smart = ri(20, 90); p.charm = ri(20, 90); p.fit = ri(25, 85); p.karma = ri(30, 85);
         log(luck < .55 ? 'عائلة على قد الحال، والطريق طويلة.' : luck < .9 ? 'عائلة مستورة، وبداية مزيانة.' : 'تزاديتي ف الخير، والناس كيتسناو منك بزاف.');
@@ -131,8 +138,7 @@ const G = (() => {
     return a;
   }
   function newMonth() {
-    const c = sum(commits(), x => x[1]); const car = S.p.cars.length ? Math.max(...S.p.cars.map(i => D.cars[i].days)) : 0;
-    S.max = cl(30 - c + (jailed() ? 0 : car), 5, 30); S.days = S.max; S.load = c;
+    S.load = sum(commits(), x => x[1]);
   }
   const jobTitle = () => { const j = S.p.job; return j ? D.careers[j.c].lv[j.lv][0] : 'بلا خدمة'; };
   const offTitle = o => D.offices[o][S.p.sex === 'f' ? 'f' : 'n'];
@@ -144,8 +150,8 @@ const G = (() => {
     const inc = sum(p.cos, c => c.pr || 0);
     if (p.cos.length && (!p.job || inc > salary())) return worth() > 1e9 ? 'وحش البزنس' : (p.sex === 'f' ? 'مولات ' : 'مول ') + (p.cos.length > 1 ? 'الشركات' : 'المشروع');
     if (p.job) return jobTitle();
-    if (p.turf >= 3) return p.sex === 'f' ? 'كبيرة الحفرة' : 'كبير الحفرة';
-    if ((p.cnt.crime || 0) > 2 || S.role === 'thief') return p.sex === 'f' ? 'شفارة' : 'شفار';
+    if (p.turf >= 3) return D.gangOf(p).n;
+    if ((p.cnt.crime || 0) > 2 || p.sold > 10 || ['thief', 'dealer'].includes(S.role)) return D.gangOf(p).n;
     if (p.edu.now) return 'طالب';
     return p.age >= 65 * 12 ? 'متقاعد' : 'بلا خدمة';
   }
@@ -186,9 +192,9 @@ const G = (() => {
   function view() { purge(); const q = S.queue[0]; if (!q) return null; if (q.id === '_note') return { t: q.t, x: q.x, tone: q.tone, c: [['كمل']] }; const e = ev(q); const c = typeof e.c === 'function' ? e.c(q.ctx) : e.c; return { t: typeof e.t === 'function' ? e.t(q.ctx) : e.t, x: typeof e.x === 'function' ? e.x(q.ctx) : e.x, c: c.map((z, i) => [z[0], i, z[2] ? z[2]() : true]) }; }
   function note(t, x, tone) { push({ id: '_note', t, x, tone }); }
   function choose(i) {
-    const q = S.queue.shift(); if (!q) return null; if (q.id === '_note') { after(); return null; }
+    const q = S.queue.shift(); if (!q) return null; if (q.id === '_note') { after(); settle(); return null; }
     const e = ev(q); const c = (typeof e.c === 'function' ? e.c(q.ctx) : e.c)[i]; const b = snap();
-    const txt = c[1](q.ctx) || ''; const d = diff(b); S.last = { t: typeof e.t === 'function' ? e.t(q.ctx) : e.t, x: txt, d }; if (txt) log(txt); after(); return S.last;
+    const txt = c[1](q.ctx) || ''; const d = diff(b); S.last = { t: typeof e.t === 'function' ? e.t(q.ctx) : e.t, x: txt, d }; if (txt) log(txt); after(); const l = S.last; settle(); return l;
   }
   function opOdds(c) {
     const o = D.ops[S.op.id]; let v = .56 + (stat(c[1]) - c[2]) / 85;
@@ -196,12 +202,12 @@ const G = (() => {
     if (o.k === 'spy') v += (S.p.ag.cover - 70) / 400; if (o.k === 'coup') v += (50 - S.w.idx.loyal) / 150;
     v -= S.op.expo / 500 + Math.max(0, S.p.stress - 60) / 300; return cl(v, .06, .95);
   }
-  function opStart(id) { const o = D.ops[id]; S.op = { id, st: 0, expo: 0, win: 0, loot: 1, msg: null, end: null }; if (o.days) S.days -= o.days; }
+  function opStart(id) { const o = D.ops[id]; S.op = { id, st: 0, expo: 0, win: 0, loot: 1, msg: null, end: null }; }
   function opChoose(i, bonus = 0) {
     const op = S.op, o = D.ops[op.id], c = o.st[op.st].c[i], ex = c[3] || {}; const pr = cl(opOdds(c) + bonus, .03, .98); const ok = chance(pr);
     if (ex.pay) S.p.cash -= m(ex.pay);
     if (ok) { op.win++; op.loot += ex.loot || .05; op.expo += ri(0, 6); if (c[1] in S.p.sk) fx({ [c[1]]: 1.4 }); } else { op.expo += ri(26, 44); op.loot -= .18; fx({ stress: 5 }); }
-    op.msg = { ok, x: ok ? o.st[op.st].ok : o.st[op.st].no }; op.st++;
+    op.msg = { ok, x: ok ? o.st[op.st].ok : o.st[op.st].no }; op.st++; tick(ri(4, 9) * 5, 'crime');
     if (op.st >= o.st.length || op.expo >= 100) opEnd(ok);
     return op.msg;
   }
@@ -230,13 +236,13 @@ const G = (() => {
     }
     op.end = { good, caught, x, d: diff(b) }; log(x, good ? 'good' : 'bad'); S.last = { t: o.n, x, d: op.end.d };
   }
-  function opClose() { S.op = null; after(); }
+  function opClose() { S.op = null; after(); settle(); }
   const cnt = k => { S.p.cnt[k] = (S.p.cnt[k] || 0) + 1; };
 
   /* ---------- القانون ---------- */
   function arrest(months, why, fair = 1, hard) { if (isPres()) { ask('scandal', { why }); return; } ask('trial', { months: Math.max(1, Math.round(months * rnd(.7, 1.25))), why, hard: !!hard }); }
   function sentence(mo, why) {
-    const p = S.p; p.jail += mo; p.record.push({ t: S.t, x: why, mo }); if (p.job) p.job = null; if (p.ag) p.ag = null; if (p.pol) { if (p.pol.office) leaveOffice(); p.pol = null; } p.edu.now = null; fx({ rep: -18, happy: -20, heat: -60 }); p.flags.fug = 0; S.days = 0; news('حكمو عليك بالحبس ' + mon(mo) + ' ف قضية ' + why);
+    const p = S.p; p.jail += mo; p.record.push({ t: S.t, x: why, mo }); if (p.job) p.job = null; if (p.ag) p.ag = null; if (p.pol) { if (p.pol.office) leaveOffice(); p.pol = null; } p.edu.now = null; fx({ rep: -18, happy: -20, heat: -60, hb: 3 }); p.kit = []; p.flags.fug = 0; p.gd = {}; news('حكمو عليك بالحبس ' + mon(mo) + ' ف قضية ' + why);
   }
 
   /* ---------- السياسة ---------- */
@@ -251,12 +257,13 @@ const G = (() => {
 
   /* ---------- مرور الشهر ---------- */
   function month() {
-    if (!S.p.alive || S.queue.length || S.op) return; const p = S.p, w = S.w, L = []; const add = (k, v) => { v = Math.round(v); if (v) { L.push([k, v]); p.cash += v; } };
-    const b = snap(); fx({ stress: -S.days * .3, happy: S.days * .06 }); const it = 1 - w.tax.income / 100; const fam = 1 + (spouse() ? .55 : 0) + p.people.filter(x => x.kind === 'kid' && x.alive && x.age < 216).length * .35;
+    if (!S.p.alive || S.queue.length || S.op) return; const p = S.p, w = S.w, L = []; const add = (k, v) => { v = Math.round(v); if (v) { L.push([k, v]); p.cash += v; } }, seen = (k, v) => { v = Math.round(v); if (v) L.push([k, v]); };
+    const b = snap(); const it = 1 - w.tax.income / 100; const fam = family();
     S.t++; w.mo++; if (w.mo > 11) { w.mo = 0; w.y++; } p.age++;
+    /* هادو تخلصو نهار بنهار، كنبينوهم غير ف الحساب */
+    seen('الخلصة' + (p.job ? ': ' + jobTitle() : ''), S.pay); seen('البريكول', S.gig); seen('السلعة', S.gs); seen('الماكلة', -S.eat); S.pay = S.gig = S.gs = S.eat = 0;
     /* دخل */
     if (!jailed()) {
-      if (p.job) add('الخلصة: ' + jobTitle(), salary() * it);
       if (p.ag) add('خلصة المخابرات', D.ranks[p.ag.rank][1] * w.cpi);
       if (p.ag && p.ag.dbl) add('حساب برا', D.ranks[p.ag.rank][1] * 1.6 * w.cpi);
       if (p.pol && p.pol.office) add('خلصة المنصب', D.offices[p.pol.office].pay * w.cpi * it);
@@ -267,11 +274,11 @@ const G = (() => {
     const rentals = p.props.filter(x => !x.live); if (rentals.length) add('كرا العقار', sum(rentals, x => D.homes[x.t].rent * .72 * w.cpi));
     if (p.save) { const i = p.save * (w.rate - .5) / 1200; p.save += Math.round(i); }
     const dv = sum(Object.keys(p.hold), k => p.hold[k].q * w.px[k].p * D.assets[k].d / 12); add('أرباح الأسهم', dv);
-    p.cos.forEach(c => { company(c); add(c.name, c.pr * c.own); });
+    p.cos.forEach(c => { const got = c.got || 0; c.got = 0; company(c); const v = Math.round(c.pr * c.own); if (v || got) { L.push([c.name, v]); p.cash += v - got; } });
     /* مصروف */
     if (!jailed()) {
       if (!p.home.own && !isPres()) add('الكرا', -D.homes[p.home.t].rent * w.cpi);
-      add('الماكلة والمصروف', -(880 * D.life[p.life][1] * fam + (p.life > 1 ? 400 * p.life : 0)) * w.cpi * (1 + (w.tax.vat - 10) / 100));
+      add('مصروف الدار', -(880 * D.life[p.life][1] * (fam - .55) + (p.life > 1 ? 400 * p.life : 0)) * w.cpi * (1 + (w.tax.vat - 10) / 100));
       if (p.edu.now) add('فلوس القراية', -D.eduCost[p.edu.now.lv] * w.cpi);
     } else if (fam > 1) add('مصروف العائلة', -500 * (fam - 1) * w.cpi);
     if (p.cars.length) add('الطونوبيلات', -sum(p.cars, i => D.cars[i].up) * w.cpi);
@@ -281,17 +288,13 @@ const G = (() => {
     if (p.cash < 0) { p.debt += Math.round(-p.cash * 1.03); p.cash = 0; fx({ stress: 6, happy: -3 }); if (p.debt > 8000 && p.debt > limit() + p.debt * .6 + Math.max(0, worth()) * .6) { if (!S.queue.some(q => q.id === 'bankrupt')) ask('bankrupt'); } }
     S.ledger = L;
     /* الجسد والنفس */
-    p.food = Math.max(p.food, [50, 64, 72, 80][p.life] || 64); S.min = 450 + ri(0, 90); S.pl = isPres() ? 'palace' : 'home';
-    const a = age(); const over = Math.max(0, S.load - 24); const hap0 = 50 + D.homes[p.home.t].hap + D.life[p.life][2] + (spouse() ? (spouse().rel - 50) / 8 : -2) + (p.karma - 50) / 20 + Math.min(6, Math.log10(Math.max(1, worth())) - 2) - (p.stress - 30) / 6 - (jailed() ? 22 : 0) - (w.war ? 4 : 0);
-    fx({ stress: (28 - p.stress) * .1 + over * 1.1 + (p.debt > 20 * (salary() + 800) ? 2 : 0) + (isPres() ? 2.2 : 0), happy: (hap0 - p.happy) * .12 + rnd(-1.5, 1.5) });
+    const a = age();
     const hpT = cl(74 + (p.fit - 45) * .32 + (w.idx.health - 50) * .15 - Math.max(0, p.stress - 50) * .7 - Math.max(0, a - 40) * .75 - (p.life === 0 ? 8 : 0) - (jailed() ? 8 : 0), 4, 98);
     fx({ fit: (24 - Math.max(0, a - 45) * .3 - p.fit) * .009 - .1, health: (hpT - p.health) * .045 });
-    fx({ heat: p.flags.fug ? -.5 : -(1.6 + (60 - w.idx.sec) / 60), fame: p.pol && p.pol.office === 'pres' ? 0 : -.35 });
-    if (p.turf) fx({ heat: Math.min(3.4, 1 + p.turf * .32) }); if (p.flags.fug) p.flags.fug--; if (p.flags.gear) p.flags.gear--;
+    fx({ fame: isPres() ? 0 : -.35 }); if (p.flags.fug) p.flags.fug--; if (p.flags.gear) p.flags.gear--;
     career(); study(); people(); spyMonth(); polMonth(); economy(); if (isPres()) rule(); jailMonth();
-    if (!jailed() && p.heat > 58 && chance((p.heat - 52) / 160 * (w.idx.sec / 60) * (1 - w.idx.corr / 260))) arrest(p.flags.fug ? 40 : 8 + p.heat / 6, p.flags.fug ? 'الهروب من العدالة' : 'سرقات بزاف');
     S.hist.push(worth()); if (S.hist.length > 240) S.hist = S.hist.filter((x, i) => i % 2 === 0 || i > S.hist.length - 60);
-    random(); death();
+    death();
     S.last = null; S.lastDiff = diff(b); if (p.alive) newMonth(); after();
   }
 
@@ -313,6 +316,7 @@ const G = (() => {
       const g = p.fol * (.012 + p.charm / 6000 + p.fame / 3000) * rnd(-.4, 1.6) + rnd(0, 40); p.fol = Math.max(50, Math.round(p.fol + g - p.fol * .008)); const lv = p.fol >= 1e6 ? 4 : p.fol >= 2e5 ? 3 : p.fol >= 3e4 ? 2 : p.fol >= 5e3 ? 1 : 0;
       if (lv > j.lv) { j.lv = lv; note('مستوى جديد', 'الحساب ولا معروف ب: ' + c.lv[lv][0] + '. ' + fmt(p.fol) + ' متابع.', 'good'); } p.fame = Math.max(p.fame, cl(Math.log10(p.fol + 1) * 14 - 28)); return;
     }
+    const off = S.off || 0; S.off = 0; if (off > 9) { j.perf = cl(j.perf - (off - 9) * 1.5); if (off > 21 && chance(.5)) { p.job = null; fx({ happy: -8, stress: 7 }); note('طردوك من الخدمة', 'غبتي ' + dy(off) + ' ف الشهر. كرسيك ولا ديال واحد آخر.', 'bad'); return; } log('غبتي ' + dy(off) + ' على الخدمة، والشاف ما عجبوش الحال.', 'bad'); }
     j.perf = cl(j.perf + (stat(c.sk) - 48 - j.lv * 5) / 22 - Math.max(0, p.stress - 60) / 12 + rnd(-2, 2.4)); j.since = (j.since || 0) + 1;
     if (j.c === 'sport' && age() > 35 && chance(.05)) { p.job = null; note('الاعتزال', 'الجسم قال كلمتو. ماتش الوداع وتصفيقة طويلة.'); fx({ fame: -5, happy: -6 }); return; }
     if (j.lv < 4 && j.perf >= 72 && j.since >= 11 + j.lv * 9 && chance(.17) && (j.lv < 2 || p.edu.lv >= 2 || c.edu === 0 || j.c === 'police')) { j.lv++; j.since = 0; j.perf = 52; j.raise = 0; fx({ happy: 9, rep: 4 }); note('ترقية', 'المنصب الجديد: ' + jobTitle() + '. الخلصة ' + cur(salary()) + ' ف الشهر.', 'good'); }
@@ -401,8 +405,8 @@ const G = (() => {
     if (w.nextEl <= 0) ask('reelect'); else if (w.nextEl === 3) news('ثلاثة شهور للانتخابات الرئاسية');
   }
   function jailMonth() { const p = S.p; if (p.jail <= 0) return; p.jail--; fx({ health: -.6, happy: -1 }); if (p.jail === 0) { p.flags.out = 1; note('خرجتي من الحبس', 'باب الحديد تسد موراك هاد المرة. الشمس قوية كثر ما كنتي عاقل.', 'good'); fx({ happy: 14 }); } }
-  function random() {
-    if (S.queue.length > 1) return; const p = S.p; if (!chance(jailed() ? .3 : isPres() ? .7 : .46)) return;
+  function random(auto) {
+    if (S.queue.length || S.op) return; const p = S.p; if (!chance((jailed() ? .013 : isPres() ? .026 : .017) * (auto ? 1 : 3.6))) return;
     const pool = []; let tot = 0; for (const k in D.ev) { const e = D.ev[k]; if (!e.w || (e.once && S.seen[k]) || (S.seen[k] && S.t - S.seen[k] < (e.cd || 14))) continue; if (e.jail ? !jailed() : jailed()) continue; if (e.pres ? !isPres() : isPres() && !e.any) continue; if (e.if && !e.if(p, S.w)) continue; pool.push([k, e.w]); tot += e.w; }
     let r = R() * tot; for (const [k, w] of pool) { r -= w; if (r <= 0) { S.seen[k] = S.t; const e = D.ev[k]; ask(k, e.ctx ? e.ctx(p, S.w) : null); return; } }
   }
@@ -414,11 +418,11 @@ const G = (() => {
   function heirs() { return S.p.people.filter(x => x.kind === 'kid' && x.alive); }
   function inherit(id) {
     const o = S.p, k = person(id), est = Math.max(0, Math.round((o.cash + o.save - o.debt) * .9)); const wait = Math.max(0, 216 - k.age); const n = S.p.people.filter(x => x.kind === 'kid' && x.alive).length || 1;
-    const p = JSON.parse(JSON.stringify(o)); Object.assign(p, { name: k.name.split(' ')[0] + ' ' + (k.fam || o.fam), fam: k.fam || o.fam, sex: k.sex, age: k.age + wait, alive: true, health: 88, happy: 48, stress: 22, food: 80, smart: cl(o.smart * .5 + ri(12, 45)), charm: cl(o.charm * .5 + ri(12, 45)), fit: ri(45, 72), rep: cl(40 + (o.rep - 50) * .4), heat: 0, fame: o.fame * .4, karma: 60, cash: Math.round(est / n) + 1200, save: 0, debt: 0, edu: { lv: 0, mj: null, now: null }, job: null, crew: 0, turf: 0, ag: null, pol: null, fol: 0, jail: 0, record: [], flags: {}, cnt: {}, done: {}, look: ri(0, 999), life: 1 });
+    const p = JSON.parse(JSON.stringify(o)); Object.assign(p, { name: k.name.split(' ')[0] + ' ' + (k.fam || o.fam), fam: k.fam || o.fam, sex: k.sex, age: k.age + wait, alive: true, health: 88, happy: 48, stress: 22, food: 80, en: 92, wk: 0, gd: {}, sold: 0, hb: 0, kit: [], smart: cl(o.smart * .5 + ri(12, 45)), charm: cl(o.charm * .5 + ri(12, 45)), fit: ri(45, 72), rep: cl(40 + (o.rep - 50) * .4), heat: 0, fame: o.fame * .4, karma: 60, cash: Math.round(est / n) + 1200, save: 0, debt: 0, edu: { lv: 0, mj: null, now: null }, job: null, crew: 0, turf: 0, ag: null, pol: null, fol: 0, jail: 0, record: [], flags: {}, cnt: {}, done: {}, look: ri(0, 999), life: 1 });
     for (const s in p.sk) p.sk[s] = cl(ri(5, 18) + o.sk[s] * .15); const live = p.props.find(x => x.live); p.home = live ? { t: live.t, own: live.id } : { t: Math.min(2, o.home.t), own: null };
     p.people = []; o.people.forEach(x => { if (!x.alive || x.id === id) return; if (x.kind === 'kid') p.people.push({ ...x, kind: 'sibling' }); else if (x.kind === 'spouse') p.people.push({ ...x, kind: 'parent' }); });
     if (isPres()) { S.w.pres = pick(D.names.m) + ' ' + pick(D.names.l); S.w.nextEl = 48; }
-    S.p = p; S.gen++; S.over = null; S.role = 'random'; S.peak = null; S.w.y += Math.floor(wait / 12); S.hist = [worth()]; S.last = null; log('الجيل ' + S.gen + ': ' + p.name + ' ورث السمية وداكشي اللي بقا.'); newMonth();
+    S.p = p; S.gen++; S.over = null; S.cd = {}; S.use = {}; S.due = 0; S.dl = {}; S.pay = S.eat = S.gs = S.gig = S.off = 0; S.role = 'random'; S.peak = null; S.w.y += Math.floor(wait / 12); S.hist = [worth()]; S.last = null; log('الجيل ' + S.gen + ': ' + p.name + ' ورث السمية وداكشي اللي بقا.'); newMonth();
   }
 
   /* ---------- لقطات للفرق ---------- */
@@ -432,31 +436,120 @@ const G = (() => {
     if (p.pol && p.pol.office) S.peak = offTitle(p.pol.office); else if (!S.peak || !p.jail) S.peak = S.peak && /رئيس/.test(S.peak) ? S.peak : title();
   }
 
+  const val = (v, arg) => typeof v === 'function' ? v(arg, S.p, S.w) : v;
+
+  /* ---------- الوقت بالسوايع ---------- */
+  /* نقص الطاقة والشبع ف الساعة حسب الفعل */
+  const RATE = { '': [-4, -4.2], easy: [-2.6, -3.8], work: [-5.6, -4.6], sport: [-10, -7], crime: [-7, -5], sleep: [12.5, -1.7] };
+  /* المدة بالدقايق. اللي ما كاينش هنا كتحسب من days القديمة: 1 ← ساعة، 2 ← ساعة ونص، 3 وفوق ← ساعتين */
+  const DUR = { eat: 30, resto: 75, coffee: 20, rest: 60, family: 90, read: 60, gift: 180, baby: 60, apply: 60, raise: 30, net: 90, post: 90, quit: 10, case: 60, enroll: 60, study: 90, party: 120, drop: 10, c_q: 60, c_b: 60, c_m: 30, c_sell: 60, loan: 45, repay: 10, deposit: 10, withdraw: 10, tradeB: 5, tradeS: 5, rent: 60, suit: 45, sellcar: 45, p_talk: 30, p_gift: 45, p_money: 30, p_cut: 5, train: 60, meditate: 60, therapy: 60, pray: 20, donate: 10, lawyer: 60, turn: 30, report: 30, lock: 60, recruit: 60, gear: 45, lay: 120, cover: 60, sellsec: 60, leaveag: 30, join: 60, ads: 60, smear: 60, run: 60, leavep: 20, speech: 60, bond: 30, paydebt: 30, graft: 30, resign: 20, law: 60, warst: 15, heist: 60, mission: 60 };
+  /* شحال من نهار خاص يدوز قبل ما يتعاود نفس الفعل */
+  const CD = { raise: 45, recruit: 2, turf: 4, gift: 5, found: 1, c_n: 1, donor: 4, ads: 2, smear: 3, bill: 7, bond: 5, paydebt: 3, graft: 4, sellsec: 7, trip: 7, btrip: 12, lawyer: 3, expunge: 30, speech: 14, visit: 7, purge: 30, parade: 10, cabinet: 45, law: 60, dip: 3, peace: 4, check: 3, treat: 4, suit: 3, baby: 3, p_money: 40, joinag: 7, apply: 1, report: 1, donate: 1, cover: 1, mission: 24, heist: 90, case: 6, j_good: 6, j_crew: 6, j_esc: 60, datef: 1, meetp: 1, marry: 10, sellhome: 0 };
+  const CRIME_CD = { pick: 0, shop: 1, scam: 5, burg: 4, car: 5, smug: 8 };
+  /* الأفعال اللي أثرها كيبقى كامل: يا إما نادرة، يا إما قرار واحد */
+  const FULL = { apply: 1, marry: 1, donate: 1, treat: 1, expunge: 1, speech: 1, visit: 1, purge: 1, parade: .7, cabinet: 1, law: 1, dip: 1, peace: 1, trip: 1, btrip: 1, flee: 1, graft: 1, rent: 1, buyhome: 1, buycar: 1, livein: 1, p_cut: 1, quit: 1, drop: 1, join: 1, run: 1, bill: .8, suit: .7, c_q: .7, c_b: .7, c_n: 1, c_e: 1, turn: 1, resign: 1, leavep: 1, leaveag: 1, smear: .6, sellsec: 1, recruit: 1, turf: 1, joinag: 1, p_talk: .5, p_gift: .6, check: .8, study: .15, post: .13 };
+  const OPEN = { bank: [8, 17], court: [8, 17], uni: [8, 21], souq: [9, 22], gym: [6, 23], cafe: [6, 26] }, ANY = ['deposit', 'withdraw', 'repay', 'party'];
+  const night = () => S.min >= 1200 || S.min < 300;
+  const shut = (at, id) => { const o = OPEN[at]; if (!o || ANY.includes(id)) return 0; const h = S.min / 60; if ((h >= o[0] && h < o[1]) || h + 24 < o[1]) return 0; return o[0] * 60; };
+  const dur = (id, arg) => { const a = D.act[id]; if (a.min != null) return val(a.min, arg) || 0; const d = val(a.days, arg) || 0, n = id in DUR ? DUR[id] : !d ? 0 : d < 2 ? 60 : d < 3 ? 90 : 120; return n >= 45 && S.p.cars.length && !['home', 'jail', 'people'].includes(a.at) ? Math.round(n * road() / 5) * 5 : n; };
+  /* الطونوبيل كتنقص وقت الطريق */
+  const road = () => 1 - [0, .1, .17, .2, .25][Math.max(0, ...S.p.cars.map(i => D.cars[i].days))];
+  const key = (id, arg) => arg == null || arg === '' || ['work', 'sleep', 'wait', 'course', 'deposit', 'withdraw', 'tradeB', 'tradeS'].includes(id) ? id : id + ':' + arg;
+  const say = (x, tone = '') => { (S.sys = S.sys || []).push({ x, tone }); };
+  const gain = (k, v) => { v = Math.round(v); if (!v) return 0; S.p.cash += v; const d = S.dl = S.dl || {}; d[k] = (d[k] || 0) + v; return v; };
+  const family = () => 1 + (spouse() ? .55 : 0) + S.p.people.filter(x => x.kind === 'kid' && x.alive && x.age < 216).length * .35;
+  const mealCost = () => Math.max(3, Math.round(8 * D.life[S.p.life][1] * S.w.cpi));
+  const hourPay = () => { const j = S.p.job; return j && j.c !== 'creator' ? salary() / 200 * (1 - S.w.tax.income / 100) : 0; };
+  /* نعسة الليل حتى للصباح، وبالنهار قيلولة على قد العيا */
+  const sleepMin = h => { if (+h) return cl(Math.round(+h), 1, 12) * 60; const need = (100 - S.p.en) / 12.5 * 60; if (!night()) return cl(Math.round(need / 30) * 30, 60, 540); const late = S.min >= 1200; return Math.max(Math.round(cl(need, 300, 600) / 5) * 5, (late ? 1440 : 0) + 420 + (S.d * 7) % 25 - S.min); };
+
+  function tick(min, kind = '') {
+    const p = S.p, [e, f] = RATE[kind] || RATE['']; let left = Math.round(min);
+    while (left > 0 && p.alive) {
+      const k = Math.min(left, 1440 - S.min, 60), h = k / 60; left -= k; S.min += k; p.en = cl(p.en + e * h); p.food = cl(p.food + f * h);
+      if (jailed()) p.food = Math.max(45, p.food); else if (p.food < 12) { fx({ health: -(p.food <= 0 ? 1.7 : .8) * h, happy: -.6 * h }); if (kind !== 'sleep') p.en = cl(p.en - 1.5 * h); }
+      if (kind === 'sleep') fx({ stress: p.stress > 14 ? -.85 * h : 0, health: p.food > 15 ? .06 * h : 0 }); else if (kind === 'work') fx({ stress: .75 * h });
+      if (S.min >= 1440) { S.min -= 1440; dayEnd(); }
+    }
+    if (p.alive && p.health <= 1) death(p.food < 12 ? 'الجوع' : null);
+  }
+  /* آخر النهار: المداخيل اليومية، الغياب، المزاج، عين البوليس، وحدث كل مرة */
+  function dayEnd(auto) {
+    const p = S.p, w = S.w; S.d++; S.day++; if (S.day > 30) { S.day = 1; S.due = (S.due || 0) + 1; } S.use = {};
+    if (!jailed() && p.job) { if (p.job.c === 'creator') S.pay += gain('الفيديوهات', salary() / 30 * (1 - w.tax.income / 100)); else if ((p.wk || 0) < 4) S.off = (S.off || 0) + 1; } p.wk = 0;
+    for (const c of p.cos) if (c.mo && c.pr > 0) c.got = (c.got || 0) + gain('الشركات', c.pr * c.own / 30);
+    const over = Math.max(0, S.load - 24), hap0 = 50 + D.homes[p.home.t].hap + D.life[p.life][2] + (spouse() ? (spouse().rel - 50) / 8 : -2) + (p.karma - 50) / 20 + Math.min(6, Math.log10(Math.max(1, worth())) - 2) - (p.stress - 30) / 6 - (jailed() ? 22 : 0) - (w.war ? 4 : 0);
+    fx({ stress: (27 + over * 5 + (p.debt > 20 * (salary() + 800) ? 10 : 0) + (isPres() ? 13 : 0) - p.stress) * .07, happy: (hap0 - p.happy) * .07 + rnd(-.5, .5), heat: p.flags.fug ? -.1 : -.4 + Math.min(.3, p.turf * .03), fit: -.05 });
+    (D.daily || []).forEach(f => f(p, w, auto));
+    if (!jailed() && !S.op && !S.queue.length && p.heat > 58 && chance((p.heat - 52) / 160 * (w.idx.sec / 60) * (1 - w.idx.corr / 260) / (auto ? 24 : 12))) arrest(p.flags.fug ? 40 : 8 + p.heat / 6, p.flags.fug ? 'الهروب من العدالة' : p.sold > 40 ? 'بيع الممنوعات' : 'سرقات بزاف');
+    random(auto); if (p.health <= 1) death(p.food < 12 ? 'الجوع' : null);
+  }
+  /* نهار كامل بلا لعب: خدمة وماكلة ونعاس. كيخدم ف "كمل النهار" و"دوز سيمانة" والسفر */
+  function autoDay(away) {
+    const p = S.p, w = S.w;
+    if (!jailed() && !away) {
+      if (p.job && p.job.c !== 'creator') { const h = Math.max(0, 8 - (p.wk || 0)); S.pay += gain('الخلصة', salary() / 30 * (1 - w.tax.income / 100) * h / 8); p.wk = 8; }
+      const n = S.min < 720 ? 2 : S.min < 1200 ? 1 : 0, c = Math.min(Math.max(0, p.cash), n * mealCost()); if (c) S.eat -= gain('الماكلة', -c);
+    }
+    p.en = 95; p.food = Math.max(p.food, 80); S.min = 420 + ri(0, 50); dayEnd(true);
+  }
+  /* n أيام، ولا 'month' حتى يسالي الشهر. كتوقف إلا وقع شي حدث */
+  function skip(n) {
+    const d0 = S.d, t0 = S.t, p = S.p; settle(); if (S.t !== t0 && n === 'month') return { days: 0, months: S.t - t0 };
+    for (let i = 0; i < (n === 'month' ? 31 : n); i++) { if (S.p !== p || !p.alive || S.queue.length || S.op) break; autoDay(); after(); settle(); if (n === 'month' && S.t !== t0) break; }
+    S.pl = isPres() ? 'palace' : 'home'; return { days: S.d - d0, months: S.t - t0, stop: !!(S.queue.length || S.op || !S.p.alive) };
+  }
+  function settle() { while (S.due && S.p.alive && !S.queue.length && !S.op) { S.due--; month(); } }
+  const wait = m => tick(m, 'easy');
+
   /* ---------- تنفيذ الأفعال ---------- */
   function can(id, arg) {
-    const a = D.act[id]; if (!a || (a.show && !a.show(S.p, S.w))) return 'ما كاينش دابا'; if (S.queue.length || S.op) return 'كاين حدث كيتسنى الجواب ديالك';
-    const d = val(a.days, arg) || 0; if (d > S.days) return 'خاصو ' + dy(d); const c = val(a.cost, arg) || 0; if (c > S.p.cash) return 'الفلوس ما كافيينش'; return a.can ? a.can(arg, S.p, S.w) : true;
+    const a = D.act[id]; if (!a || (a.show && !a.show(S.p, S.w))) return 'ما كاينش دابا'; if (S.queue.length || S.op) return 'كاين حدث كيتسنى الجواب ديالك'; if (jailed() && a.at !== 'jail' && id !== 'wait') return 'راك ف الحبس';
+    const r = a.can ? a.can(arg, S.p, S.w) : true; if (r !== true) return r; const cd = (S.cd[key(id, arg)] || 0) - S.d; if (cd > 0) return 'عاود من بعد ' + dy(cd);
+    const o = !jailed() && shut(a.at, id); if (o) return 'سادد حتى ' + hm(o);
+    if (S.p.en < 8 && !a.ok && dur(id, arg) > 20) return 'عييتي بزاف، خاصك تنعس'; const c = val(a.cost, arg) || 0; if (c > 0 && c > S.p.cash) return 'الفلوس ما كافيينش'; return true;
   }
-  const val = (v, arg) => typeof v === 'function' ? v(arg, S.p, S.w) : v;
-  /* الساعة والبلاصة: كل فعل كيسالي ف وقت معقول، والأفعال الطويلة كتجوع */
-  const HOUR = { home: [19, 23], work: [17, 19], uni: [15, 18], biz: [16, 19], bank: [10, 15], market: [11, 16], souq: [11, 18], cafe: [18, 23], people: [17, 22], gym: [17, 21], hosp: [9, 15], mosque: [13, 18], court: [10, 15], alley: [22, 28], intel: [20, 26], parl: [16, 20], palace: [15, 20], port: [12, 20], jail: [14, 20] };
-  function pass(id, a, n) {
-    const p = S.p, q = S.queue.length + (S.op ? 1 : 0); if (D.places[a.at]) S.pl = id === 'crime' ? 'street' : a.at;
-    if (!n) { S.min = Math.min(1439, S.min + ri(8, 40)); return; } const h = id === 'rest' ? [7, 9] : HOUR[a.at] || [14, 20]; S.min = ri(h[0] * 60, h[1] * 60 - 1) % 1440;
-    p.food = cl(p.food - n * 3.5); if (jailed()) p.food = Math.max(40, p.food); else if (p.food < 18 && !q) fx({ health: -2, stress: 3 });
+  /* القيم اللي كتطلع بشوية: كل فعل دابا ساعة، داكشي علاش كتزيد غير بجزء من الأثر القديم ديال الأيام */
+  function refs() {
+    const p = S.p, w = S.w, r = [], add = (o, ...k) => o && k.forEach(x => typeof o[x] === 'number' && r.push([o, x, o[x]]));
+    add(p, 'smart', 'charm', 'fit', 'rep', 'karma', 'fame', 'fol'); add(p.sk, ...Object.keys(p.sk)); add(p.job, 'perf'); add(p.ag, 'trust', 'cover', 'leak'); add(p.pol, 'sup'); add(p.edu.now, 'g');
+    p.people.forEach(x => add(x, 'rel')); p.cos.forEach(c => add(c, 'q', 'b')); add(w, 'approval', 'shock'); add(w.idx, ...Object.keys(w.idx)); w.nations.forEach(n => add(n, 'rel')); return r;
   }
+  const CURVE = ['smart', 'charm', 'fit', 'rep', 'fame'];
+  const KIND = { gym: 'sport', alley: 'crime', home: 'easy', cafe: 'easy', mosque: 'easy', people: 'easy', hosp: 'easy', bank: 'easy', market: 'easy' };
   function act(id, arg) {
-    const ok = can(id, arg); if (ok !== true) return { err: ok }; const a = D.act[id], b = snap(), t = val(a.n, arg); const n = val(a.days, arg) || 0, c = val(a.cost, arg) || 0; S.days -= n; S.p.cash -= c;
-    const r = a.run(arg, S.p, S.w); pass(id, a, n); if (S.op) return { op: true }; const x = typeof r === 'string' ? { x: r } : r || {}; S.last = { t, x: x.x || '', tone: x.tone, d: diff(b), at: a.at }; if (x.x && !x.q) log(x.x, x.tone); after(); return S.last;
+    const ok = can(id, arg); if (ok !== true) return { err: ok }; const a = D.act[id], p = S.p, b = snap(), t = val(a.n, arg), c = val(a.cost, arg) || 0, mi = dur(id, arg), lg = val(a.long, arg) || 0, d0 = S.d, m0 = S.min, k = key(id, arg), n = S.use[k] || 0;
+    p.cash -= c; const rf = a.raw ? null : refs(), nd = [p.health, p.happy, p.stress]; let r = a.run(arg, p, S.w, c);
+    if (rf && !S.op) {
+      const od = val(a.days, arg) || 1, rp = [1, .5, .2, .08][Math.min(3, n)], f = Math.min(1, FULL[id] || .9 / od) * rp; rf.forEach(([o, x, v]) => o[x] = v + (o[x] - v) * f * (o[x] > v && (x in p.sk || CURVE.includes(x)) ? cl(1.3 - v / 85, .14, 1) : 1));
+      if (!['alley', 'hosp', 'port'].includes(a.at) && FULL[id] !== 1) { const nf = (od < 2 ? .8 : .55) * rp; if (p.health > nd[0]) p.health = nd[0] + (p.health - nd[0]) * f; p.happy = nd[1] + (p.happy - nd[1]) * nf; p.stress = nd[2] + (p.stress - nd[2]) * nf; }
+    }
+    /* الفرحة والصحة: كل ما كانو طالعين، كل ما ولات الزيادة صغيرة */
+    if (p.happy > nd[1]) p.happy = nd[1] + (p.happy - nd[1]) * cl((106 - nd[1]) / 60, .12, 1); if (p.health > nd[0] && a.at !== 'hosp') p.health = nd[0] + (p.health - nd[0]) * cl((112 - nd[0]) / 60, .2, 1);
+    S.use[k] = n + 1; const cd = id === 'crime' ? CRIME_CD[arg] : a.cd != null ? val(a.cd, arg) : CD[id]; if (cd) S.cd[k] = S.d + cd;
+    if (D.places[a.at]) S.pl = id === 'crime' ? 'street' : a.at;
+    if (lg) { for (let i = 0; i < lg && p.alive; i++) autoDay(true); S.min = ri(10, 19) * 60 + ri(0, 59); S.pl = 'home'; } else tick(mi, a.k || KIND[a.at] || '');
+    if (S.op) return { op: true }; if (typeof r === 'function') r = r();
+    const x = typeof r === 'string' ? { x: r } : r || {}; const l = S.last = { t, x: x.x || '', tone: x.tone, d: diff(b), at: a.at, min: mi, days: lg, from: m0, nd: S.d - d0 }; if (x.x && !x.q && !a.quiet) log(x.x, x.tone);
+    faint(); after(); settle(); return l;
   }
+  /* الطاقة سالات: كتطيح ناعس فين ما كنتي */
+  function faint() { const p = S.p; if (!p.alive || S.op || S.queue.length || p.en > .5) return; fx({ health: -3, happy: -3 }); tick(420, 'sleep'); say('الطاقة سالات وطحتي ناعس ف بلاصتك. فقتي ف ' + hm(S.min) + '.', 'bad'); }
   /* نتيجة الفعل الحر من راوي الذكاء الاصطناعي، مع حدود تمنع كسر الاقتصاد */
   function free(r, asked) {
     const b = snap(), p = S.p, e = r && r.effects || {}; const num = (v, k) => { v = +v; return isFinite(v) ? cl(v, -k, k) : 0; }; const o = {};
-    for (const k of ['health', 'happy', 'stress', 'rep', 'karma', 'food']) if (e[k]) o[k] = num(e[k], 18); for (const k of ['smart', 'charm', 'fit', 'fame']) if (e[k]) o[k] = num(e[k], 6); if (e.heat) o.heat = num(e.heat, 30); for (const k in D.skills) if (e[k]) o[k] = num(e[k], 5);
-    const cap = Math.max(4000 * S.w.cpi, worth() * .08); if (e.cash) o.cash = cl(Math.round(num(e.cash, 1e12)), -Math.max(0, p.cash), cap); fx(o); const n = cl(Math.round(+r.days || 1), 1, S.days); S.days -= n; pass('free', { at: D.places[r.place] ? r.place : S.pl }, n);
-    const j = Math.round(num(r.jail, 60)); S.last = { t: asked, x: String(r.story || '').slice(0, 900), d: diff(b), at: 'free' }; log(String(r.title || asked).slice(0, 90)); if (j > 0 && !jailed()) arrest(j, String(r.title || 'مخالفة').slice(0, 50)); after(); return S.last;
+    for (const k of ['health', 'happy', 'stress', 'rep', 'karma']) if (e[k]) o[k] = num(e[k], 12); if (e.food) o.food = num(e.food, 60); if (e.energy) o.en = num(e.energy, 30); for (const k of ['smart', 'charm', 'fit', 'fame']) if (e[k]) o[k] = num(e[k], 3); if (e.heat) o.heat = num(e.heat, 30); for (const k in D.skills) if (e[k]) o[k] = num(e[k], 3);
+    const cap = Math.max(1500 * S.w.cpi, worth() * .04); if (e.cash) o.cash = cl(Math.round(num(e.cash, 1e12)), -Math.max(0, p.cash), cap); fx(o); const h = cl(Math.round((+r.hours || (+r.days ? 4 : 1)) * 2) / 2, .5, 10), m0 = S.min, d0 = S.d; if (D.places[r.place]) S.pl = r.place; tick(h * 60);
+    const j = Math.round(num(r.jail, 60)); const l = S.last = { t: asked, x: String(r.story || '').slice(0, 900), d: diff(b), at: 'free', min: h * 60, from: m0, nd: S.d - d0 }; log(String(r.title || asked).slice(0, 90)); if (j > 0 && !jailed()) arrest(j, String(r.title || 'مخالفة').slice(0, 50)); faint(); after(); settle(); return l;
+  }
+  /* حياة محفوظة من النسخة القديمة (شهر = دور): كنحسبو النهار والطاقة ونكملو عادي */
+  function migrate(v) {
+    const p = v.p; if (p.food == null) p.food = 80; if (v.min == null) v.min = 540; if (!v.pl) v.pl = 'home';
+    if (v.d == null) { v.day = v.max ? cl(Math.floor((v.max - v.days) / v.max * 30) + 1, 1, 30) : 1; v.d = v.t * 30 + v.day - 1; p.en = cl(105 - p.stress, 45, 100); p.food = Math.max(p.food, 45); } delete v.days; delete v.max;
+    for (const [k, x] of [['due', 0], ['pay', 0], ['eat', 0], ['gs', 0], ['gig', 0], ['off', 0], ['load', 0]]) if (v[k] == null) v[k] = x; for (const k of ['use', 'cd', 'dl']) v[k] = v[k] || {}; v.sys = v.sys || [];
+    for (const [k, x] of [['en', 90], ['wk', 0], ['sold', 0], ['hb', cl(((p.cnt || {}).crime || 0) * 1.4 + (p.crew || 0) * 4, 0, 72)]]) if (p[k] == null) p[k] = x; p.gd = p.gd || {}; p.kit = p.kit || [];
   }
 
-  return { get S() { return S; }, set S(v) { S = v; if (v) { if (v.p.food == null) v.p.food = 80; if (v.min == null) v.min = 540; if (!v.pl) v.pl = 'home'; } }, start, month, act, can, val, choose, view, opStart, opChoose, opOdds, opClose, trade, worth, title, salary, limit, commits, coVal, propVal, holdVal, isPres, jailed, stat, age, nation, person, spouse, heirs, inherit, free, runOdds, jobTitle, offTitle, cur, short, fmt, newMonth, death,
-    h: { fx, gov, log, news, note, ask, meet, m, nice, ri, rnd, pick, chance, cl, cnt, arrest, sentence, takePower, leaveOffice, endWar, newCo, stat, cur, fmt, mon, person, nation, spouse } };
+  return { get S() { return S; }, set S(v) { S = v; if (v) migrate(v); }, start, month, settle, skip, tick, dur, hr, hm, dy, family, mealCost, sleepMin, night, shut, wait, hourPay, gain, act, can, val, choose, view, opStart, opChoose, opOdds, opClose, trade, worth, title, salary, limit, commits, coVal, propVal, holdVal, isPres, jailed, stat, age, nation, person, spouse, heirs, inherit, free, runOdds, jobTitle, offTitle, cur, short, fmt, newMonth, death,
+    h: { fx, gov, log, news, note, ask, say, gain, meet, m, hr, dy, tick, abs: () => S.d, nice, ri, rnd, pick, chance, cl, cnt, arrest, sentence, takePower, leaveOffice, endWar, newCo, stat, cur, fmt, mon, person, nation, spouse } };
 })();
