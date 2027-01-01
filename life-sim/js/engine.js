@@ -139,9 +139,9 @@ const G = (() => {
     if (p.pol && p.pol.office) return offTitle(p.pol.office);
     if (p.ag) return S.role === 'spy' || !p.job ? D.ranks[p.ag.rank][0] + (p.job ? ' · ' + jobTitle() : '') : jobTitle();
     const inc = sum(p.cos, c => c.pr || 0);
-    if (p.cos.length && (!p.job || inc > salary())) return worth() > 1e9 ? 'قطب أعمال' : p.cos.length > 1 ? 'صاحب شركات' : 'صاحب مشروع';
+    if (p.cos.length && (!p.job || inc > salary())) return worth() > 1e9 ? 'قطب أعمال' : (p.sex === 'f' ? 'صاحبة ' : 'صاحب ') + (p.cos.length > 1 ? 'شركات' : 'مشروع');
     if (p.job) return jobTitle();
-    if (p.turf >= 3) return 'زعيم الحي القديم';
+    if (p.turf >= 3) return p.sex === 'f' ? 'زعيمة الحي القديم' : 'زعيم الحي القديم';
     if ((p.cnt.crime || 0) > 2 || S.role === 'thief') return p.sex === 'f' ? 'سارقة' : 'سارق';
     if (p.edu.now) return 'طالب علم';
     return p.age >= 65 * 12 ? 'تقاعد' : 'بلا عمل';

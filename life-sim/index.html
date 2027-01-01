@@ -4,26 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ألف حياة</title>
-<meta name="claude:search" content="لعبة محاكاة حياة بالعربية في مدينة مرسومة. يختار اللاعب بدايته: شخص عادي أو رجل أعمال أو سارق أو جاسوس أو رئيس دولة أو محقق أو صانع محتوى، ثم يعيش شهراً بعد شهر مع اقتصاد وبورصة وعلاقات وجرائم ومهمات وانتخابات وحروب. Arabic life simulator game, similar to BitLife, with an illustrated clickable city.">
+<meta name="claude:search" content="لعبة نصية بالعربية تحاكي الحياة الواقعية. يقرأ اللاعب نصاً قصيراً يحكي ما يحدث، ثم يختار من قائمة كلمات بسيطة أو يكتب كلمة. يبدأ شخصاً عادياً أو رجل أعمال أو سارقاً أو جاسوساً أو رئيس دولة أو محققاً أو صانع محتوى. الشاشة كتلة لون فيها النص وتحتها قائمة مرقمة. تشبه ألعاب المغامرات النصية وألعاب محاكاة الحياة.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Lalezar&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@400;500;700&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header id="hud" hidden></header>
-<main>
-  <div id="stagewrap"><div id="stage" tabindex="-1"></div><button class="nav prev" data-ui="scroll:-1" aria-label="يسار المدينة">‹</button><button class="nav next" data-ui="scroll:1" aria-label="يمين المدينة">›</button><div id="over"></div></div>
-  <div id="view"><h1 class="boot">ألف حياة</h1></div>
-</main>
-<nav id="dock" hidden></nav>
-<dialog id="dlg" aria-labelledby="dlgt"></dialog>
-<div id="toast" role="status" aria-live="polite"></div>
+<header><div id="band" hidden></div><div id="story" role="status"><h1>ألف حياة</h1></div></header>
+<main id="list"></main>
+<footer id="dock" hidden>
+  <form id="say"><label for="w">اكتب كلمة أو رقماً</label><input id="w" maxlength="240" autocomplete="off" enterkeyhint="go"><button>نفّذ</button></form>
+  <div><button id="back">رجوع</button><button id="skip">تخطي</button><button id="turn"></button></div>
+</footer>
+<div id="toast" role="alert"></div>
 <script src="js/data.js"></script>
 <script src="js/engine.js"></script>
 <script src="js/events.js"></script>
 <script src="js/actions.js"></script>
-<script src="js/city.js"></script>
+<script src="js/menus.js"></script>
 <script src="js/ui.js"></script>
 </body>
 </html>
